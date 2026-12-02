@@ -1,13 +1,5 @@
 import { NextResponse } from "next/server";
-import {
-  getStm32Config,
-  stm32Dispense,
-  stm32DispenseMany,
-  STM32_RQ_OK_PATTERN,
-  STM32_RQ_ERROR_PATTERN,
-  STM32_TRAY_OK_PATTERN,
-  STM32_TRAY_ERROR_PATTERN,
-} from "@/utils/stm32";
+import { getStm32Config, stm32Dispense, stm32DispenseMany } from "@/utils/stm32";
 
 export const runtime = "nodejs";
 
@@ -150,8 +142,8 @@ export async function POST(req: Request) {
       const productCode = normalized[0];
       sentCommands = [productCode];
       const res = await stm32Dispense(cfg, productCode, {
-        okPattern: STM32_RQ_OK_PATTERN,
-        errorPattern: STM32_RQ_ERROR_PATTERN,
+        okPattern: /Turning off motors/i,
+        errorPattern: /^(500|501)$|No detection|Sensor already/i,
       });
       results.push({
         productCode,
@@ -166,8 +158,8 @@ export async function POST(req: Request) {
         sentCommands = [...sentCommands, "TRAY"];
         const trayRes = await stm32Dispense(cfg, "TRAY", {
           commandPrefix: "",
-          okPattern: STM32_TRAY_OK_PATTERN,
-          errorPattern: STM32_TRAY_ERROR_PATTERN,
+          okPattern: /^200$|Closing door|Waiting 5s for pickup/i,
+          errorPattern: /^(500|501)$|No detection|Sensor already/i,
         });
         results.push({
           productCode: "TRAY",
@@ -218,10 +210,10 @@ export async function POST(req: Request) {
 
       console.log("[STM32 Dispense] normalized:", normalized, "cols:", cols, "hasDuplicateColumn:", hasDuplicateColumn, "finalizeMode:", finalizeMode);
 
-      const rqOkPattern = STM32_RQ_OK_PATTERN;
-      const rqErrorPattern = STM32_RQ_ERROR_PATTERN;
-      const trayOkPattern = STM32_TRAY_OK_PATTERN;
-      const trayErrorPattern = STM32_TRAY_ERROR_PATTERN;
+      const rqOkPattern = /Turning off motors/i;
+      const rqErrorPattern = /^(500|501)$|No detection|Sensor already/i;
+      const trayOkPattern = /^200$|Closing door|Waiting 5s for pickup/i;
+      const trayErrorPattern = rqErrorPattern;
 
       const shouldBatchSingleSlot = (() => {
         if (!(trayBatchSize > 0)) return false;
@@ -263,8 +255,8 @@ export async function POST(req: Request) {
 
         const batch = await stm32DispenseMany(cfg, expanded, {
           commandPrefix: "",
-          okPattern: STM32_RQ_OK_PATTERN,
-          errorPattern: STM32_RQ_ERROR_PATTERN,
+          okPattern: /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
+          errorPattern: /^(500|501)$|No detection|Sensor already/i,
           delayBetweenCommandsMs,
         });
 
@@ -321,8 +313,8 @@ export async function POST(req: Request) {
 
         const batch = await stm32DispenseMany(cfg, expanded, {
           commandPrefix: "",
-          okPattern: STM32_RQ_OK_PATTERN,
-          errorPattern: STM32_RQ_ERROR_PATTERN,
+          okPattern: /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
+          errorPattern: /^(500|501)$|No detection|Sensor already/i,
           delayBetweenCommandsMs,
         });
 
@@ -349,8 +341,8 @@ export async function POST(req: Request) {
 
         const batch = await stm32DispenseMany(cfg, expanded, {
           commandPrefix: "",
-          okPattern: STM32_RQ_OK_PATTERN,
-          errorPattern: STM32_RQ_ERROR_PATTERN,
+          okPattern: /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
+          errorPattern: /^(500|501)$|No detection|Sensor already/i,
           delayBetweenCommandsMs,
         });
 

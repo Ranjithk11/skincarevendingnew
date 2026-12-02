@@ -72,7 +72,7 @@ export default function HelpDialog({ open, onClose }: HelpDialogProps) {
   const handleReopenTray = async () => {
     setIsReopening(true);
     setReopenStatus("idle");
-    setPickupTimer(15);
+    setPickupTimer(10);
 
     try {
       const response = await fetch("/api/admin/motor", {

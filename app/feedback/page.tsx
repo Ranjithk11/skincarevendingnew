@@ -48,7 +48,7 @@ import { clearKioskJourney, toJourneyWebhook } from "@/lib/kiosk-journey";
 
 /** STM32 / network hang: fail with dispense_error instead of staying silent. */
 const DISPENSE_TIMEOUT_HARD_CAP_MS = 15 * 60_000; // 15 min absolute max
-const DISPENSE_TIMEOUT_PER_UNIT_MS = 150_000; // RQ or TRAY, including stepper moves and the 15s door window
+const DISPENSE_TIMEOUT_PER_UNIT_MS = 90_000; // motor cycle + tray/pickup headroom
 const DISPENSE_TIMEOUT_BASE_MS = 120_000; // open serial + first command buffer
 
 /**

@@ -35,15 +35,14 @@ export function getStm32Config(): Stm32Config {
   const baudRateRaw = getEnv("STM32_BAUDRATE");
   const timeoutRaw = getEnv("STM32_TIMEOUT_MS");
 
-  // USB serial to the mainboard. 9600 is only the mainboard-to-stepper link.
+  // Default to 115200 baud rate (matching STM32 firmware Serial.begin(115200))
   const baudRate = baudRateRaw ? Number(baudRateRaw) : 115200;
   if (!Number.isFinite(baudRate) || baudRate <= 0) {
     throw new Error("Invalid env STM32_BAUDRATE");
   }
 
-  // One RQ can home, move the tray, then spin for DISPENSE_TIMEOUT (70s).
-  // One TRAY homes and cycles both doors, then holds the access door open.
-  const timeoutMs = timeoutRaw ? Number(timeoutRaw) : 150000;
+  // Default to 75 seconds timeout (Arduino SPINCONSTANT is 70s + buffer for other operations)
+  const timeoutMs = timeoutRaw ? Number(timeoutRaw) : 75000;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error("Invalid env STM32_TIMEOUT_MS");
   }
@@ -60,21 +59,6 @@ type DispenseResult = {
 function normalizeLine(line: string): string {
   return line.replace(/[\r\n]+/g, "").trim();
 }
-
-/**
- * V2 mainboard (v2Mainboard_Machine stm32.ino).
- * RQ ends with 200 (drop), 400 (no drop or bad motor), or 500 (stepper fault).
- * TRAY / REOPEN print their "complete" line and then 200.
- * Do not treat "Closing anti-theft door" as done — that line is printed
- * before the access door opens.
- */
-export const STM32_RQ_OK_PATTERN = /^200$/i;
-export const STM32_RQ_ERROR_PATTERN =
-  /^(400|500|501)$|Product not detected|Invalid motor number|Unknown command/i;
-export const STM32_TRAY_OK_PATTERN = /^(?:200|TRAY sequence complete)$/i;
-export const STM32_TRAY_ERROR_PATTERN = /^(400|500|501)$|Unknown command/i;
-export const STM32_REOPEN_OK_PATTERN = /^(?:200|REOPEN complete)$/i;
-export const STM32_REOPEN_ERROR_PATTERN = /^(400|500|501)$|Unknown command/i;
 
 export async function stm32Dispense(
   cfg: Stm32Config,
@@ -98,14 +82,18 @@ export async function stm32Dispense(
     await new Promise((resolve) => setTimeout(resolve, 500)); // Simulate small delay
     return {
       rawLines: [`[MOCK] Dispensing ${code}`, "[MOCK] Request sequence finished"],
-      okLine: "200",
+      okLine: "Request sequence finished",
     };
   }
 
   const commandPrefix = opts?.commandPrefix ?? "RQ";
   const commandSuffix = opts?.commandSuffix ?? "\r\n";
-  const okPattern = opts?.okPattern ?? STM32_RQ_OK_PATTERN;
-  const errorPattern = opts?.errorPattern ?? STM32_RQ_ERROR_PATTERN;
+  // Match success patterns - require "Stopping motors" to confirm dispense completion
+  // This prevents false positives from early sensor triggers
+  const okPattern =
+    opts?.okPattern ??
+    /Stopping motors|Request sequence finished|^200$|Response 200/i;
+  const errorPattern = opts?.errorPattern ?? /^ERROR\b/i;
 
   const effectiveCode = code.toUpperCase().startsWith(commandPrefix.toUpperCase()) ? code : `${commandPrefix}${code}`;
   const command = `${effectiveCode}${commandSuffix}`;
@@ -217,8 +205,12 @@ export async function stm32DispenseMany(
 
   const commandPrefix = opts?.commandPrefix ?? "RQ";
   const commandSuffix = opts?.commandSuffix ?? "\r\n";
-  const okPattern = opts?.okPattern ?? STM32_RQ_OK_PATTERN;
-  const errorPattern = opts?.errorPattern ?? STM32_RQ_ERROR_PATTERN;
+  // Match success patterns - require "Stopping motors" to confirm dispense completion
+  // This prevents false positives from early sensor triggers
+  const okPattern =
+    opts?.okPattern ??
+    /Stopping motors|Request sequence finished|^200$|Response 200/i;
+  const errorPattern = opts?.errorPattern ?? /^ERROR\b/i;
 
   const finalizeCommandRaw = typeof opts?.finalizeCommand === "string" ? opts?.finalizeCommand.trim() : "";
   const finalizeCommand = finalizeCommandRaw.length > 0 ? finalizeCommandRaw : undefined;
@@ -259,12 +251,12 @@ export async function stm32DispenseMany(
       prefix.length > 0 && code.toUpperCase().startsWith(prefix.toUpperCase()) ? code : `${prefix}${code}`;
     const command = `${effectiveCode}${commandSuffix}`;
 
-    // TRAY prints "Closing anti-theft door" before the pickup window.
-    // Wait for the final 200 (or "TRAY sequence complete"), not that earlier line.
+    // For TRAY commands, wait for "200" which indicates door closed and cycle complete
+    // This ensures user has time to pick up products and close door before next dispense
     const isTrayCommand = code.trim().toUpperCase() === "TRAY";
-    const ok = isTrayCommand
-      ? STM32_TRAY_OK_PATTERN
-      : (patterns?.okPattern ?? okPattern);
+    const trayOkPattern = /^200$/i;
+    
+    const ok = isTrayCommand ? trayOkPattern : (patterns?.okPattern ?? okPattern);
     const err = patterns?.errorPattern ?? errorPattern;
 
     await new Promise<void>((resolve, reject) => {
