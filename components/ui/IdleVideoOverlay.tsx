@@ -90,7 +90,8 @@ export default function IdleVideoOverlay({
   const isHome = pathname === "/";
 
   // On the home page, show video immediately on load/refresh.
-  const [open, setOpen] = useState(isHome);
+  const [open, setOpen] = useState(false);
+  const [videosEnabled, setVideosEnabled] = useState<boolean | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const timerRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -210,13 +211,33 @@ export default function IdleVideoOverlay({
   }, [arm, open, isHome]);
 
   useEffect(() => {
+    if (!isHome) {
+      setVideosEnabled(null);
+      return;
+    }
+    let cancelled = false;
+    fetch("/api/admin/idle-videos", { cache: "no-store" })
+      .then((res) => res.json())
+      .then((data) => {
+        if (cancelled) return;
+        setVideosEnabled(data?.success ? data.enabled !== false : true);
+      })
+      .catch(() => {
+        if (!cancelled) setVideosEnabled(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [isHome]);
+
+  useEffect(() => {
     if (typeof window === "undefined") return;
 
-    // Only active on home page
-    if (!isHome) {
+    // Only active on home page, and only when this machine has idle videos on.
+    if (!isHome || videosEnabled !== true) {
       clearTimer();
       setOpen(false);
-      dismissedRef.current = false; // reset when leaving home
+      if (!isHome) dismissedRef.current = false;
       return;
     }
 
@@ -246,7 +267,7 @@ export default function IdleVideoOverlay({
       clearTimer();
       for (const e of events) window.removeEventListener(e, onGlobalActivity);
     };
-  }, [isHome, arm, clearTimer, onGlobalActivity, pathname]);
+  }, [isHome, videosEnabled, arm, clearTimer, onGlobalActivity, pathname]);
 
   useEffect(() => {
     if (!open || !withAudio) return;

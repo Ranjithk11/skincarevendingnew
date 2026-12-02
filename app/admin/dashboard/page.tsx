@@ -2,7 +2,7 @@
 
 import { useEffect, useState, useCallback } from "react";
 import { AdminDashboard } from "@/containers/admin-dashboard";
-import { SlotAssignmentModal, MachineStatusModal, EditProductModal, MachineSettingsModal, TravelKitsStaffModal, DispenseIssueModal, LandingShopModal } from "@/containers/admin-dashboard/components";
+import { SlotAssignmentModal, MachineStatusModal, EditProductModal, MachineSettingsModal, TravelKitsStaffModal, DispenseIssueModal, LandingShopModal, IdleVideosModal } from "@/containers/admin-dashboard/components";
 import { Snackbar, Alert } from "@mui/material";
 import { useRouter } from "next/navigation";
 import {
@@ -58,6 +58,7 @@ export default function AdminDashboardPage() {
   const [travelKitsModalOpen, setTravelKitsModalOpen] = useState(false);
   const [dispenseIssueModalOpen, setDispenseIssueModalOpen] = useState(false);
   const [landingShopModalOpen, setLandingShopModalOpen] = useState(false);
+  const [idleVideosModalOpen, setIdleVideosModalOpen] = useState(false);
 
   // Redux queries
   const { data: slotsData, isLoading: slotsLoading, refetch: refetchSlots } = useGetVendingSlotsQuery();
@@ -458,6 +459,10 @@ export default function AdminDashboardPage() {
     setLandingShopModalOpen(true);
   };
 
+  const handleIdleVideosClick = () => {
+    setIdleVideosModalOpen(true);
+  };
+
   const handleSyncClick = async () => {
     try {
       await syncQuantities();
@@ -810,6 +815,7 @@ export default function AdminDashboardPage() {
         onTravelKitsClick={handleTravelKitsClick}
         onDispenseIssueClick={handleDispenseIssueClick}
         onLandingShopClick={handleLandingShopClick}
+        onIdleVideosClick={handleIdleVideosClick}
         onSyncClick={handleSyncClick}
         onSlotClick={handleSlotClick}
         onProductEditClick={handleProductEditClick}
@@ -913,6 +919,11 @@ export default function AdminDashboardPage() {
       <LandingShopModal
         open={landingShopModalOpen}
         onClose={() => setLandingShopModalOpen(false)}
+      />
+
+      <IdleVideosModal
+        open={idleVideosModalOpen}
+        onClose={() => setIdleVideosModalOpen(false)}
       />
 
       {/* Success/Error Snackbar */}

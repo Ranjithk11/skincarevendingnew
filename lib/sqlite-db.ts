@@ -1817,6 +1817,20 @@ export const sqliteDb = {
     );
   },
 
+  /** When true, the home screen plays the idle video playlist. Default: on. */
+  getIdleVideosEnabled(): boolean {
+    const raw = this.getSetting('idle_videos_enabled', 'true');
+    return raw !== 'false' && raw !== '0';
+  },
+
+  setIdleVideosEnabled(enabled: boolean): boolean {
+    return this.setSetting(
+      'idle_videos_enabled',
+      enabled ? 'true' : 'false',
+      'Play idle videos on the kiosk home screen'
+    );
+  },
+
   saveScanConsentRecord(record: {
     consentId: string;
     version: string;

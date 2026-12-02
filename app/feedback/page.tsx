@@ -44,7 +44,7 @@ import {
 } from "@/utils/webhook";
 import PostDispenseCrossSell from "@/components/kiosk/PostDispenseCrossSell";
 import DispenseSupportChat from "@/components/kiosk/DispenseSupportChat";
-import { clearKioskJourney, toJourneyWebhook } from "@/lib/kiosk-journey";
+import { clearKioskJourney, getJourney, toJourneyWebhook } from "@/lib/kiosk-journey";
 
 /** STM32 / network hang: fail with dispense_error instead of staying silent. */
 const DISPENSE_TIMEOUT_HARD_CAP_MS = 15 * 60_000; // 15 min absolute max
@@ -286,8 +286,20 @@ export default function FeedbackPage() {
         const raw = window.sessionStorage.getItem("kiosk_checkout_summary");
         if (!raw) return;
         const parsed = JSON.parse(raw);
+        const liveJourney = toJourneyWebhook();
         if (!parsed.journey) {
-          parsed.journey = toJourneyWebhook();
+          parsed.journey = liveJourney;
+        } else if (liveJourney) {
+          parsed.journey = {
+            ...liveJourney,
+            ...parsed.journey,
+            customer_name:
+              parsed.journey.customer_name || liveJourney.customer_name,
+            customer_phone:
+              parsed.journey.customer_phone || liveJourney.customer_phone,
+            customer_email:
+              parsed.journey.customer_email || liveJourney.customer_email,
+          };
         }
         const enriched = await enrichCheckoutPayment(parsed);
         setCheckoutSummary(enriched);
@@ -391,19 +403,49 @@ export default function FeedbackPage() {
     [session, mergedMachine]
   );
 
-  const webhookUser = useMemo(
-    () => ({
-      userId: webhookUserId,
-      name: getWalkInDisplayName(session, mergedMachine),
-      email: (session?.user as any)?.email || "",
-      phone:
-        (session?.user as any)?.mobileNumber ||
-        (session?.user as any)?.phoneNumber ||
-        (session?.user as any)?.phone ||
-        "",
-    }),
-    [session, mergedMachine, webhookUserId]
-  );
+  const webhookUser = useMemo(() => {
+    const sessionUser = session?.user as
+      | {
+          name?: string;
+          email?: string;
+          mobileNumber?: string;
+          phoneNumber?: string;
+          phone?: string;
+        }
+      | undefined;
+    const stamped = checkoutSummary?.journey as
+      | { customer_name?: string; customer_phone?: string; customer_email?: string }
+      | undefined;
+    const profile = getJourney()?.profile;
+    const sessionName = String(sessionUser?.name || "").trim();
+    const loginName =
+      sessionName && !sessionName.startsWith("Walk-in") ? sessionName : "";
+    const name =
+      loginName ||
+      String(stamped?.customer_name || "").trim() ||
+      String(profile?.name || "").trim() ||
+      getWalkInDisplayName(session, mergedMachine);
+    const phone =
+      String(
+        sessionUser?.mobileNumber ||
+          sessionUser?.phoneNumber ||
+          sessionUser?.phone ||
+          ""
+      ).trim() ||
+      String(stamped?.customer_phone || "").trim() ||
+      String(profile?.phone || "").trim();
+    const email =
+      String(sessionUser?.email || "").trim() ||
+      String(stamped?.customer_email || "").trim() ||
+      String(profile?.email || "").trim();
+    const sessionId = String((session?.user as { id?: string } | undefined)?.id || "");
+    return {
+      userId: sessionId.includes("/") ? sessionId : phone || webhookUserId,
+      name,
+      email,
+      phone,
+    };
+  }, [session, mergedMachine, webhookUserId, checkoutSummary?.journey]);
 
   const spinWheelWebhookData = useMemo(
     () =>

@@ -654,9 +654,19 @@ export async function sendPaymentWebhook(
     console.log("[payment webhook] sent:", dedupeKey, "→", url);
 
     const journey = journeyFields.journey;
+    const customerName = String(body.user.name || "").trim();
+    const customerPhone = String(body.user.phone || "").trim();
     const scannedThenBought =
       journey?.path === "scan" && Boolean(String(journey.scan_id || "").trim());
-    if (scannedThenBought) {
+    const hasLoginIdentity =
+      Boolean(customerName) &&
+      !customerName.startsWith("Walk-in") &&
+      Boolean(customerPhone);
+    if (scannedThenBought && !hasLoginIdentity) {
+      console.warn(
+        "[scan purchase webhook] waiting for questionnaire name and phone"
+      );
+    } else if (scannedThenBought) {
       const scanPurchaseUrl =
         process.env.NEXT_PUBLIC_SCAN_PURCHASE_WEBHOOK_URL ||
         DEFAULT_SCAN_PURCHASE_WEBHOOK_URL;
