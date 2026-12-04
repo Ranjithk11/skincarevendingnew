@@ -7,6 +7,7 @@ import { useRouter } from "next/navigation";
 import { APP_ROUTES } from "@/utils/routes";
 import { beginKioskJourney, setJourneyBundleId } from "@/lib/kiosk-journey";
 import { fetchCatalogProducts, getCatalogProductImageUrl } from "@/lib/catalog-products";
+import { SLOT_DISCOUNTS_SYNCED_EVENT } from "@/components/StartupSync";
 import {
   getProductQuantityFromSlots,
   getProductSlotNumbersFromSlots,
@@ -178,8 +179,13 @@ export default function LandingProductShowcase() {
       }
     };
     void load();
+    const onDiscountsSynced = () => {
+      void load();
+    };
+    window.addEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onDiscountsSynced);
     return () => {
       cancelled = true;
+      window.removeEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onDiscountsSynced);
     };
   }, []);
 

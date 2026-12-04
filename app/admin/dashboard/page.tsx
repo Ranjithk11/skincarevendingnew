@@ -20,6 +20,7 @@ import {
   normalizeProductId,
   productIdKeys,
   getSlotRetailPriceForProduct,
+  readDiscountPercent,
 } from "@/lib/product-slot-utils";
 
 export default function AdminDashboardPage() {
@@ -83,7 +84,7 @@ export default function AdminDashboardPage() {
     const fetchAllProducts = async () => {
       if (hasFetchedAllProducts) return;
 
-      const API_BASE = process.env.NEXT_PUBLIC_API_URL;
+      const API_BASE = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
       if (!API_BASE) return;
       setHasFetchedAllProducts(true);
 
@@ -267,7 +268,10 @@ export default function AdminDashboardPage() {
       name: product.name,
       category: product.category || "Uncategorized",
       retail_price: retailPrice,
-      discount: product.discount || undefined,
+      discount: (() => {
+        const percent = readDiscountPercent(product.discount);
+        return percent > 0 ? { value: percent } : undefined;
+      })(),
       price: `Rs.${retailPrice}`,
       amount: slotQty,
       image: product.image_url,
@@ -294,7 +298,10 @@ export default function AdminDashboardPage() {
       name: adminMatch?.name ?? productName,
       category: adminMatch?.category ?? (p.productCategory?.title || p.category || "Uncategorized"),
       retail_price: retailPrice,
-      discount: adminMatch?.discount ?? (p.discount || undefined),
+      discount: (() => {
+        const percent = readDiscountPercent(adminMatch?.discount ?? p.discount);
+        return percent > 0 ? { value: percent } : undefined;
+      })(),
       price: `Rs.${retailPrice}`,
       amount: slotQty,
       image: adminMatch?.image ?? (p.images?.[0]?.url || p.image_url || ""),
@@ -523,13 +530,10 @@ export default function AdminDashboardPage() {
         browseProduct?.image_url ||
         "";
 
-      let discountValue = product?.discount?.value;
-      if (discountValue === undefined && browseProduct?.discount) {
-        discountValue =
-          browseProduct.discount.value ||
-          browseProduct.discount.percentage ||
-          browseProduct.discount;
-      }
+      const discountValue =
+        readDiscountPercent(product?.discount) ||
+        readDiscountPercent(browseProduct?.discount) ||
+        undefined;
 
       await assignProduct({
         slotId: slotNumber,

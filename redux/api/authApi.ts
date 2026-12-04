@@ -22,7 +22,7 @@ export const loginUser = async (
 ) => {
   const dbToken = process.env.NEXT_PUBLIC_DB_TOKEN;
   const response = await fetch(
-    `${process.env.NEXT_PUBLIC_API_URL}${API_ROUTES.USER_LOGIN}`,
+    `${String(process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/+$/, "")}${API_ROUTES.USER_LOGIN}`,
     {
       method: "POST",
       headers: {
@@ -42,7 +42,7 @@ export const loginUser = async (
 export const saveUser = async (payload: UserLoginPayload) => {
   const dbToken = process.env.NEXT_PUBLIC_DB_TOKEN;
   const response = await fetch(
-    `${process.env.NEXT_PUBLIC_API_URL}${API_ROUTES.SAVE_USER}`,
+    `${String(process.env.NEXT_PUBLIC_API_URL || "").trim().replace(/\/+$/, "")}${API_ROUTES.SAVE_USER}`,
     {
       method: "POST",
       headers: {

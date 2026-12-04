@@ -1,36 +1,60 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect } from "react";
+import { usePathname } from "next/navigation";
 
 /** Poll every 5 minutes so 9 AM / 6 PM IST inventory webhooks can fire while the kiosk is on. */
 const MORNING_INVENTORY_TICK_MS = 5 * 60 * 1000;
 
+export const SLOT_DISCOUNTS_SYNCED_EVENT = "slot-discounts-synced";
+
+let discountSyncInFlight: Promise<boolean> | null = null;
+
+/** Pull catalog discounts onto slots. A page that opens during a sync shares that fetch. */
+export function syncSlotDiscounts(): Promise<boolean> {
+  if (discountSyncInFlight) return discountSyncInFlight;
+  discountSyncInFlight = fetch("/api/admin/slots/sync-discounts", {
+    method: "POST",
+    cache: "no-store",
+  })
+    .then(async (res) => {
+      const data = await res.json().catch(() => null);
+      if (data?.success) {
+        console.log(
+          `[StartupSync] Discounts synced: ${data.updated} updated, ${data.unchanged ?? data.skipped} unchanged, ${data.missing ?? 0} missing`
+        );
+        return true;
+      }
+      return false;
+    })
+    .catch(() => false)
+    .finally(() => {
+      discountSyncInFlight = null;
+    });
+  return discountSyncInFlight;
+}
+
 /**
- * Fires once on app startup to sync slot discounts from the external API.
+ * Refreshes slot discounts from the catalog on every page.
  * Also periodically ticks the 9 AM + 6 PM IST 60-slot inventory webhook scheduler.
  * No UI rendered.
  */
 export default function StartupSync() {
-  const hasSynced = useRef(false);
+  const pathname = usePathname();
 
   useEffect(() => {
-    if (hasSynced.current) return;
-    hasSynced.current = true;
-
-    // Defer so first navigation (e.g. home → questionnaire) is not blocked by a 3s+ sync.
-    const id = window.setTimeout(() => {
-      fetch("/api/admin/slots/sync-discounts", { method: "POST" })
-        .then((res) => res.json())
-        .then((data) => {
-          if (data.success) {
-            console.log(`[StartupSync] Discounts synced: ${data.updated} updated, ${data.skipped} skipped`);
-          }
-        })
-        .catch(() => {});
-    }, 4000);
-
-    return () => window.clearTimeout(id);
-  }, []);
+    let cancelled = false;
+    syncSlotDiscounts()
+      .then((ok) => {
+        if (!cancelled && ok) {
+          window.dispatchEvent(new Event(SLOT_DISCOUNTS_SYNCED_EVENT));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [pathname]);
 
   useEffect(() => {
     const tickMorningInventory = () => {

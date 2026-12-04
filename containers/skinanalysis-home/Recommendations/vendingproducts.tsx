@@ -205,7 +205,7 @@ export default function VendingProducts({ data }: Props) {
     let cancelled = false;
 
     const checkAvailableCategories = async () => {
-      const apiUrl = process.env.NEXT_PUBLIC_API_URL;
+      const apiUrl = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
       const dbToken = process.env.NEXT_PUBLIC_DB_TOKEN || "";
       if (!apiUrl) return;
 

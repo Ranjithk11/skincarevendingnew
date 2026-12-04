@@ -221,17 +221,40 @@ export function getSlotDiscountMap(slotsData: unknown): Record<string, number> {
   return map;
 }
 
+/** Percent off from a catalog discount (number, string, or { discountType, value }). */
+export function readDiscountPercent(discount: unknown): number {
+  if (discount == null || discount === "") return 0;
+  if (typeof discount === "number") {
+    return Number.isFinite(discount) && discount > 0 ? discount : 0;
+  }
+  if (typeof discount === "string") {
+    const parsed = parseFloat(discount);
+    return Number.isFinite(parsed) && parsed > 0 ? parsed : 0;
+  }
+  if (typeof discount === "object") {
+    const record = discount as Record<string, unknown>;
+    const raw =
+      record.value ??
+      record.percentage ??
+      record.percent ??
+      record.discountPercentage ??
+      record.discountValue ??
+      record.discount_value;
+    const parsed = Number(raw);
+    if (!Number.isFinite(parsed) || parsed <= 0) return 0;
+    const type = String(record.discountType ?? record.type ?? "PERCENTAGE").toUpperCase();
+    if (type === "FLAT" || type === "FIXED" || type === "AMOUNT") return 0;
+    return parsed;
+  }
+  return 0;
+}
+
 export function normalizeProductDiscount(
   product: any,
   slotDiscountMap?: Record<string, number>
 ): { value: number } | null {
-  const raw = product?.discount;
-  if (raw?.value && Number(raw.value) > 0) return { value: Number(raw.value) };
-  if (typeof raw === "number" && raw > 0) return { value: raw };
-  if (typeof raw === "string") {
-    const parsed = parseFloat(raw);
-    if (Number.isFinite(parsed) && parsed > 0) return { value: parsed };
-  }
+  const catalogPercent = readDiscountPercent(product?.discount);
+  if (catalogPercent > 0) return { value: catalogPercent };
 
   const key = normalizeProductId(product?.id ?? product?._id);
   const slotDiscount = key ? slotDiscountMap?.[key] : undefined;

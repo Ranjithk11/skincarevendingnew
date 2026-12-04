@@ -42,6 +42,7 @@ import {
   type CatalogCategory,
 } from "@/lib/catalog-metadata";
 import { fetchCatalogProducts } from "@/lib/catalog-products";
+import { SLOT_DISCOUNTS_SYNCED_EVENT } from "@/components/StartupSync";
 import DirectToScanBridge from "@/components/kiosk/DirectToScanBridge";
 
 /**
@@ -188,9 +189,18 @@ export default function BrowseProductsPage() {
       }
     };
 
+    const onDiscountsSynced = async () => {
+      const fresh = await fetch("/api/admin/slots", { cache: "no-store" });
+      if (!fresh.ok || cancelled) return;
+      const payload = await fresh.json();
+      if (!cancelled) setRawSlotsData(payload);
+    };
+
     void loadMeta();
+    window.addEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onDiscountsSynced);
     return () => {
       cancelled = true;
+      window.removeEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onDiscountsSynced);
     };
   }, []);
 

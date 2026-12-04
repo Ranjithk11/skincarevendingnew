@@ -18,7 +18,10 @@ import {
   indexProductsById,
   mergeProductsIntoMap,
   productIdsMatch,
+  readDiscountPercent,
 } from "@/lib/product-slot-utils";
+import { fetchCatalogProducts } from "@/lib/catalog-products";
+import { SLOT_DISCOUNTS_SYNCED_EVENT } from "@/components/StartupSync";
 
 type VendingSlot = {
   slot_id: number;
@@ -49,41 +52,6 @@ const getProductImageUrl = (product: any): string => {
     "";
   return typeof candidate === "string" ? candidate.trim() : "";
 };
-
-/** Paginate the full catalog once instead of one request per product id. */
-async function fetchAllProducts(): Promise<any[]> {
-  const PAGE_SIZE = 100;
-  const allProducts: any[] = [];
-  const seenIds = new Set<string>();
-
-  for (let page = 1; page <= 50; page += 1) {
-    const params = new URLSearchParams({
-      page: String(page),
-      limit: String(PAGE_SIZE),
-    });
-    const res = await fetch(`/api/admin/products?${params.toString()}`, {
-      method: "GET",
-      headers: { "Content-Type": "application/json" },
-      cache: "no-store",
-    });
-    if (!res.ok) break;
-
-    const json = await res.json();
-    const batch = parseProductsResponse(json);
-    if (batch.length === 0) break;
-
-    batch.forEach((product) => {
-      const id = String(product?.id ?? product?._id ?? "");
-      if (!id || seenIds.has(id)) return;
-      seenIds.add(id);
-      allProducts.push(product);
-    });
-
-    if (batch.length < PAGE_SIZE) break;
-  }
-
-  return allProducts;
-}
 
 export default function SlotsPage() {
   const router = useRouter();
@@ -187,7 +155,7 @@ export default function SlotsPage() {
     };
   }, [addDialogOpen, selectedSlotId, slotsData, productsMap]);
 
-  // Fetch slot assignments/quantity
+  // Fetch slot assignments/quantity. Repeat after each catalog discount sync.
   useEffect(() => {
     let cancelled = false;
 
@@ -226,18 +194,24 @@ export default function SlotsPage() {
     };
 
     run();
+    const onSynced = () => {
+      discountBackfillStarted.current = false;
+      void run();
+    };
+    window.addEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onSynced);
     return () => {
       cancelled = true;
+      window.removeEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onSynced);
     };
   }, []);
 
-  // Load the full product catalog once (paginated) for id-based enrichment.
+  // Fresh catalog on every visit so the open slot uses the current discount.
   useEffect(() => {
     let cancelled = false;
 
     const run = async () => {
       try {
-        const products = await fetchAllProducts();
+        const products = await fetchCatalogProducts();
         if (cancelled) return;
         setProductsMap(indexProductsById(products));
       } catch {
@@ -261,13 +235,13 @@ export default function SlotsPage() {
 
     Object.values(slotsData).forEach((slot) => {
       if (!slot.product_id) return;
-      // Only update if discount_value is missing or 0
-      if (slot.discount_value !== undefined && slot.discount_value !== null && slot.discount_value !== 0) return;
 
       const product = findProductInMap(productsMap, slot.product_id);
+      const discountVal = readDiscountPercent((product as any)?.discount);
+      const current = Number(slot.discount_value);
+      if (Number.isFinite(current) && current === discountVal) return;
 
-      const discountVal = Number((product as any)?.discount?.value) || 0;
-      if (discountVal > 0) {
+      if (discountVal > 0 || (Number.isFinite(current) && current > 0)) {
         updates[slot.slot_id] = discountVal;
         fetch("/api/admin/slots", {
           method: "POST",
@@ -348,7 +322,8 @@ export default function SlotsPage() {
     const imageUrl = slot.image_url || getProductImageUrl(product);
     const retailPrice = slot.retail_price ?? product?.retail_price ?? 0;
     
-    const productDiscount = Number(slot.discount_value) || Number(product?.discount?.value) || 0;
+    const productDiscount =
+      readDiscountPercent(product?.discount) || Number(slot.discount_value) || 0;
     
     // Calculate discounted price for cart display
     const finalPrice = productDiscount > 0

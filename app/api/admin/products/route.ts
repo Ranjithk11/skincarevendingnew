@@ -1,7 +1,9 @@
 import { NextResponse } from "next/server";
 import { fetchLeafwater } from "@/lib/leafwater-fetch";
+import { leafwaterApiBase } from "@/lib/leafwater-api-base";
+import { readDiscountPercent } from "@/lib/product-slot-utils";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL;
+const API_BASE = leafwaterApiBase();
 const DB_TOKEN = process.env.NEXT_PUBLIC_DB_TOKEN;
 
 // Check if we're running on Vercel (serverless) or locally
@@ -73,10 +75,11 @@ async function applyOverrides(products: any[]) {
       const slotIds = slots.map((slot) => slot.slot_id).sort((a, b) => a - b);
       const slotDiscount = getSlotDiscountForProduct(productId, product.name);
       const slotRetailPrice = getSlotRetailPriceForProduct(productId, product.name);
-      const resolvedDiscount =
-        (override as any)?.discount ??
-        product.discount ??
-        (slotDiscount > 0 ? { value: slotDiscount } : null);
+      const percent =
+        readDiscountPercent((override as any)?.discount) ||
+        readDiscountPercent(product.discount) ||
+        slotDiscount;
+      const resolvedDiscount = percent > 0 ? { value: percent } : null;
       const resolvedRetailPrice =
         override?.retail_price !== undefined && override?.retail_price !== null
           ? override.retail_price

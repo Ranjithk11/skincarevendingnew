@@ -1,5 +1,10 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
+  catalogDiscountPercent,
+  findCatalogProduct,
+  loadCatalogProductMap,
+} from "@/lib/catalog-discounts";
+import {
   sendAllSlotsUpdate,
   maybeDailyFullSync,
   maybeMorningInventorySync,
@@ -50,78 +55,26 @@ export async function GET() {
   }
 }
 
-// Fetch product discount from external API
+// Fetch product discount from the full catalog (not only the first page).
 async function fetchProductDiscount(productId: string, productName: string): Promise<number | null> {
   try {
-    const API_BASE = process.env.NEXT_PUBLIC_API_URL;
-    const DB_TOKEN = process.env.NEXT_PUBLIC_DB_TOKEN;
-
-    if (!API_BASE) {
-      console.warn('[fetchProductDiscount] NEXT_PUBLIC_API_URL not set');
+    const map = await loadCatalogProductMap();
+    if (map.size === 0) {
+      console.warn("[fetchProductDiscount] Catalog fetch returned no products");
       return null;
     }
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-    };
-
-    if (DB_TOKEN) {
-      headers['x-db-token'] = DB_TOKEN;
-    }
-
-    // Try to fetch product by ID
-    let url = `${API_BASE}/product/fetch-by-filter?limit=50`;
-    console.log(`[fetchProductDiscount] Fetching from: ${url}`);
-    const response = await fetch(url, { headers, cache: 'no-store' });
-
-    if (!response.ok) {
-      console.warn(`[fetchProductDiscount] API request failed: ${response.status}`);
-      return null;
-    }
-
-    const result = await response.json();
-    const products = result?.data?.[0]?.products || result?.data || [];
-    console.log(`[fetchProductDiscount] Fetched ${products.length} products`);
-
-    // Clean product ID - remove "products/" prefix if present
-    const cleanProductId = productId.replace(/^products\//, '');
-    console.log(`[fetchProductDiscount] Looking for product_id: ${productId} (clean: ${cleanProductId}), name: ${productName}`);
-
-    // Try to find product by ID or name
-    let product = products.find((p: any) => {
-      const pid = String(p._id || p.id).replace(/^products\//, '');
-      return pid === cleanProductId || pid === productId;
-    });
-
-    if (!product && productName) {
-      const cleanName = productName.toUpperCase().trim();
-      console.log(`[fetchProductDiscount] Trying to find by name: ${cleanName}`);
-      product = products.find((p: any) => {
-        return p.name && p.name.toUpperCase().trim() === cleanName;
-      });
-    }
-
+    const product = findCatalogProduct(map, productId, productName);
     if (!product) {
       console.warn(`[fetchProductDiscount] Product not found: ${productId} / ${productName}`);
       return null;
     }
 
-    console.log(`[fetchProductDiscount] Found product:`, product.name, product._id || product.id);
-    const discount = product?.discount;
-    const discountValue = discount?.value || discount?.percentage || discount;
-
-    console.log(`[fetchProductDiscount] Discount data:`, discount);
-
-    if (discountValue && Number(discountValue) > 0) {
-      const finalDiscount = Number(discountValue);
-      console.log(`[fetchProductDiscount] Returning discount: ${finalDiscount}%`);
-      return finalDiscount;
-    }
-
-    console.log(`[fetchProductDiscount] No valid discount found`);
+    const percent = catalogDiscountPercent(product);
+    if (percent > 0) return percent;
     return null;
   } catch (error) {
-    console.error('[fetchProductDiscount] Error:', error);
+    console.error("[fetchProductDiscount] Error:", error);
     return null;
   }
 }

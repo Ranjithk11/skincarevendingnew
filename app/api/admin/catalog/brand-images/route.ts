@@ -3,7 +3,7 @@ import { productMatchesBrandFilter } from "@/lib/product-slot-utils";
 
 export const dynamic = "force-dynamic";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL;
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const DB_TOKEN = process.env.NEXT_PUBLIC_DB_TOKEN;
 const IS_VERCEL = process.env.VERCEL === "1";
 

@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 export const dynamic = "force-dynamic";
 
-const API_BASE = process.env.NEXT_PUBLIC_API_URL;
+const API_BASE = process.env.NEXT_PUBLIC_API_URL?.trim().replace(/\/+$/, "");
 const DB_TOKEN = process.env.NEXT_PUBLIC_DB_TOKEN;
 
 function productImage(product: any): string | undefined {
