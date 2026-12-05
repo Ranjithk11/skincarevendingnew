@@ -1831,6 +1831,27 @@ export const sqliteDb = {
     );
   },
 
+  /**
+   * Idle home screen for this kiosk only.
+   * video = existing playlist, image = hiring poster, off = home stays still.
+   * Machines that never chose stay on video.
+   */
+  getIdleMediaMode(): "video" | "image" | "off" {
+    const raw = this.getSetting('idle_media', '');
+    if (raw === 'video' || raw === 'image' || raw === 'off') return raw;
+    return this.getIdleVideosEnabled() ? 'video' : 'off';
+  },
+
+  setIdleMediaMode(mode: "video" | "image" | "off"): "video" | "image" | "off" {
+    this.setSetting(
+      'idle_media',
+      mode,
+      'Idle home screen: video playlist, hiring image, or off'
+    );
+    this.setIdleVideosEnabled(mode === 'video');
+    return mode;
+  },
+
   saveScanConsentRecord(record: {
     consentId: string;
     version: string;

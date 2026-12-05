@@ -25,6 +25,10 @@ const DEFAULT_IDLE_VIDEOS = [
   "/videos/newdrreddy.mp4",
 ];
 
+const IDLE_POSTER = "/images/thubidle.jpeg";
+
+type IdleMediaMode = "video" | "image" | "off";
+
 function encodeVideoPath(path: string): string {
   if (!path.startsWith("/")) return encodeURI(path);
   return path
@@ -91,7 +95,7 @@ export default function IdleVideoOverlay({
 
   // On the home page, show video immediately on load/refresh.
   const [open, setOpen] = useState(false);
-  const [videosEnabled, setVideosEnabled] = useState<boolean | null>(null);
+  const [mediaMode, setMediaMode] = useState<IdleMediaMode | null>(null);
   const [currentIndex, setCurrentIndex] = useState(0);
   const timerRef = useRef<number | null>(null);
   const videoRef = useRef<HTMLVideoElement | null>(null);
@@ -212,7 +216,7 @@ export default function IdleVideoOverlay({
 
   useEffect(() => {
     if (!isHome) {
-      setVideosEnabled(null);
+      setMediaMode(null);
       return;
     }
     let cancelled = false;
@@ -220,10 +224,15 @@ export default function IdleVideoOverlay({
       .then((res) => res.json())
       .then((data) => {
         if (cancelled) return;
-        setVideosEnabled(data?.success ? data.enabled !== false : true);
+        const mode = data?.mode;
+        if (mode === "video" || mode === "image" || mode === "off") {
+          setMediaMode(mode);
+          return;
+        }
+        setMediaMode(data?.enabled === false ? "off" : "video");
       })
       .catch(() => {
-        if (!cancelled) setVideosEnabled(true);
+        if (!cancelled) setMediaMode("video");
       });
     return () => {
       cancelled = true;
@@ -233,8 +242,8 @@ export default function IdleVideoOverlay({
   useEffect(() => {
     if (typeof window === "undefined") return;
 
-    // Only active on home page, and only when this machine has idle videos on.
-    if (!isHome || videosEnabled !== true) {
+    // Only active on home page, and only when this machine shows a video or the poster.
+    if (!isHome || mediaMode === null || mediaMode === "off") {
       clearTimer();
       setOpen(false);
       if (!isHome) dismissedRef.current = false;
@@ -267,7 +276,7 @@ export default function IdleVideoOverlay({
       clearTimer();
       for (const e of events) window.removeEventListener(e, onGlobalActivity);
     };
-  }, [isHome, videosEnabled, arm, clearTimer, onGlobalActivity, pathname]);
+  }, [isHome, mediaMode, arm, clearTimer, onGlobalActivity, pathname]);
 
   useEffect(() => {
     if (!open || !withAudio) return;
@@ -285,10 +294,10 @@ export default function IdleVideoOverlay({
   }, [open, withAudio]);
 
   useEffect(() => {
-    if (!open || !mounted) return;
+    if (!open || !mounted || mediaMode !== "video") return;
     currentIndexRef.current = 0;
     playVideoAtIndex(0);
-  }, [open, mounted, playVideoAtIndex]);
+  }, [open, mounted, mediaMode, playVideoAtIndex]);
 
   // --- Interaction Handlers ---
   const handleBackgroundClick = () => {
@@ -323,35 +332,54 @@ export default function IdleVideoOverlay({
         maxWidth: "100vw",
         maxHeight: "100dvh",
         zIndex: 9999,
-        bgcolor: "black",
+        bgcolor: mediaMode === "image" ? "#f4f7ef" : "black",
         overflow: "hidden",
       }}
     >
-      <Box
-        component="video"
-        ref={videoRef}
-        autoPlay
-        muted
-        loop={false}
-        playsInline
-        preload="auto"
-        controls={false}
-        onEnded={handleVideoEnded}
-        onError={handleVideoError}
-        sx={{
-          position: "absolute",
-          top: "50%",
-          left: "50%",
-          width: "100%",
-          height: "100%",
-          minWidth: "100%",
-          minHeight: "100%",
-          objectFit: "cover",
-          objectPosition: "center center",
-          display: "block",
-          transform: `translate(-50%, -50%) scale(${videoScale})`,
-        }}
-      />
+      {mediaMode === "image" ? (
+        <Box
+          component="img"
+          src={IDLE_POSTER}
+          alt="Leaf Water hiring"
+          sx={{
+            position: "absolute",
+            top: 0,
+            left: 0,
+            width: "100%",
+            height: "calc(100% - 88px)",
+            objectFit: "contain",
+            objectPosition: "center center",
+            bgcolor: "#f4f7ef",
+            display: "block",
+          }}
+        />
+      ) : (
+        <Box
+          component="video"
+          ref={videoRef}
+          autoPlay
+          muted
+          loop={false}
+          playsInline
+          preload="auto"
+          controls={false}
+          onEnded={handleVideoEnded}
+          onError={handleVideoError}
+          sx={{
+            position: "absolute",
+            top: "50%",
+            left: "50%",
+            width: "100%",
+            height: "100%",
+            minWidth: "100%",
+            minHeight: "100%",
+            objectFit: "cover",
+            objectPosition: "center center",
+            display: "block",
+            transform: `translate(-50%, -50%) scale(${videoScale})`,
+          }}
+        />
+      )}
 
       {/* Overlay: title at top, action boxes pinned to bottom */}
       <Box
@@ -366,6 +394,7 @@ export default function IdleVideoOverlay({
           pb: { xs: 4, md: 5 },
         }}
       >
+        {mediaMode === "image" ? null : (
         <Box sx={{ textAlign: "center" }}>
           <Typography
             sx={{
@@ -390,9 +419,35 @@ export default function IdleVideoOverlay({
             Your personalized skincare journey starts here
           </Typography>
         </Box>
+        )}
 
         <Box sx={{ flex: 1, minHeight: 24 }} />
 
+        {mediaMode === "image" ? (
+          <Typography
+            sx={{
+              position: "absolute",
+              bottom: 18,
+              left: "50%",
+              right: "auto",
+              zIndex: 2,
+              color: "#1f3d2b",
+              fontSize: { xs: 26, md: 32 },
+              fontWeight: 800,
+              bgcolor: "rgba(255,255,255,0.92)",
+              borderRadius: 999,
+              px: 2.5,
+              py: 1,
+              animation: "idleSkip 1.4s ease-in-out infinite",
+              "@keyframes idleSkip": {
+                "0%, 100%": { opacity: 1, transform: "translateX(-50%) scale(1)" },
+                "50%": { opacity: 0.55, transform: "translateX(-50%) scale(1.06)" },
+              },
+            }}
+          >
+            Tap to skip
+          </Typography>
+        ) : (
         <Box
           sx={{
             display: "flex",
@@ -513,6 +568,7 @@ export default function IdleVideoOverlay({
             </Box>
           </Box>
         </Box>
+        )}
       </Box>
     </Box>
   );

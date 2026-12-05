@@ -225,7 +225,7 @@ export default function DashboardTitle({
         />
         <ActionButton
           icon={<OndemandVideoOutlinedIcon sx={{ fontSize: 40, color: "#323232" }} />}
-          label="Idle Videos"
+          label="Idle Screen"
           onClick={onIdleVideosClick}
         />
       </Box>
