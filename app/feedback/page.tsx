@@ -26,6 +26,7 @@ import DispenseReporter from "./components/DispenseReporter";
 import SendInvoiceEmail from "./components/SendInvoiceEmail";
 import TaxInvoice from "./components/TaxInvoice";
 import FeedbackRating from "./components/FeedbackRating";
+import StaffSaleTracker from "./components/StaffSaleTracker";
 import PaymentReporter from "./components/PaymentReporter";
 import { buildCheckoutInvoice } from "@/utils/checkoutInvoice";
 import {
@@ -1002,7 +1003,7 @@ export default function FeedbackPage() {
         }}
       >
         {/* Close + Need Help buttons */}
-        <Box sx={{ position: "absolute", top: 18, right: 18, display: "flex", gap: 1, zIndex: 10 }}>
+        <Box sx={{ position: "absolute", top: 18, right: 18, display: "flex", gap: 1, zIndex: 10, alignItems: "center" }}>
           <Button
             onClick={() => setHelpDialogOpen(true)}
             variant="outlined"
@@ -1021,6 +1022,15 @@ export default function FeedbackPage() {
           >
             Need Help?
           </Button>
+          <StaffSaleTracker
+            payment={checkoutSummary?.payment}
+            user={webhookUser}
+            products={checkoutItems.map(mapCheckoutItemForWebhook)}
+            machineId={mergedMachine.machineId}
+            machineName={mergedMachine.machineName}
+            machineLocation={mergedMachine.machineLocation}
+            journey={checkoutSummary?.journey ? toJourneyWebhook() : null}
+          />
           {/* <IconButton
             onClick={handleClose}
             sx={{
