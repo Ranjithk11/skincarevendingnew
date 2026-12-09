@@ -221,6 +221,20 @@ export function getSlotDiscountMap(slotsData: unknown): Record<string, number> {
   return map;
 }
 
+const DR_REDDYS_BRAND_ID = "78001084";
+
+/** Dr. Reddy's keeps its catalog discount, but the kiosk does not show or charge it. */
+export function isDrReddysProduct(product: unknown): boolean {
+  if (!product || typeof product !== "object") return false;
+  const brandId = getProductBrandId(product).replace(/^brands\//, "");
+  if (brandId === DR_REDDYS_BRAND_ID || brandId.endsWith(DR_REDDYS_BRAND_ID)) return true;
+  const record = product as Record<string, unknown>;
+  const blob = [getProductBrandName(product), record.name, record.product_name, record.category]
+    .map((value) => String(value ?? "").toLowerCase().replace(/[^a-z0-9]/g, ""))
+    .join(" ");
+  return blob.includes("drreddy");
+}
+
 /** Percent off from a catalog discount (number, string, or { discountType, value }). */
 export function readDiscountPercent(discount: unknown): number {
   if (discount == null || discount === "") return 0;
@@ -253,6 +267,7 @@ export function normalizeProductDiscount(
   product: any,
   slotDiscountMap?: Record<string, number>
 ): { value: number } | null {
+  if (isDrReddysProduct(product)) return null;
   const catalogPercent = readDiscountPercent(product?.discount);
   if (catalogPercent > 0) return { value: catalogPercent };
 

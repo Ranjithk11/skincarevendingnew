@@ -18,6 +18,7 @@ import {
   indexProductsById,
   mergeProductsIntoMap,
   productIdsMatch,
+  isDrReddysProduct,
   readDiscountPercent,
 } from "@/lib/product-slot-utils";
 import { fetchCatalogProducts } from "@/lib/catalog-products";
@@ -322,8 +323,12 @@ export default function SlotsPage() {
     const imageUrl = slot.image_url || getProductImageUrl(product);
     const retailPrice = slot.retail_price ?? product?.retail_price ?? 0;
     
-    const productDiscount =
-      readDiscountPercent(product?.discount) || Number(slot.discount_value) || 0;
+    const hideDiscount =
+      isDrReddysProduct(product) ||
+      isDrReddysProduct({ name: slot.product_name, category: slot.category });
+    const productDiscount = hideDiscount
+      ? 0
+      : readDiscountPercent(product?.discount) || Number(slot.discount_value) || 0;
     
     // Calculate discounted price for cart display
     const finalPrice = productDiscount > 0
