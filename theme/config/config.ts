@@ -3,21 +3,10 @@ import {
   createTheme,
   PaletteOptions,
 } from "@mui/material/styles";
-import { Roboto, Dancing_Script } from "next/font/google";
 import { APP_COLORS } from "../colors/colors";
 
-const roboto = Roboto({
-  weight: ["300", "400", "500", "700", "900"],
-  style: ["normal", "italic"],
-  subsets: ["latin"],
-  display: "swap",
-});
-const dancingScript = Dancing_Script({
-  weight: ["400", "700", "600", "500"],
-  style: ["normal"],
-  subsets: ["latin"],
-  display: "swap",
-});
+const robotoFamily = '"Roboto", "Helvetica", "Arial", sans-serif';
+const dancingScriptFamily = '"Dancing Script", cursive';
 
 declare module "@mui/material/styles" {
   interface CustomPalette {
@@ -59,7 +48,7 @@ export const lightTheme = createTheme({
     google: createColor(APP_COLORS.GOOGLE),
   },
   typography: {
-    fontFamily: [roboto.style.fontFamily].join(","),
+    fontFamily: robotoFamily,
     h1: {
       fontSize: 30,
       fontWeight: 700,
@@ -67,8 +56,7 @@ export const lightTheme = createTheme({
     },
 
     h2: {
-      fontFamily: dancingScript.style.fontFamily,
-      
+      fontFamily: dancingScriptFamily,
     },
 
     subtitle1: {
