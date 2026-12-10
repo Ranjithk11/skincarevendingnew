@@ -60,6 +60,37 @@ function normalizeLine(line: string): string {
   return line.replace(/[\r\n]+/g, "").trim();
 }
 
+type LineVerdict = "pending" | "ok" | "error";
+
+/**
+ * RQ must not finish on tray lines. A bare "200" or "Closing door" used to end
+ * the motor step early, and the kiosk then sent TRAY, which homes the tray
+ * before the product has fallen onto it.
+ * Success is "Product drop detected" followed by 200, or the legacy
+ * "Turning off motors" line. If the product is missing, the board keeps the
+ * belt running (60s on current firmware) and then reports "Product not detected".
+ */
+function classifyDispenseLine(
+  line: string,
+  commandCode: string,
+  sawDrop: { value: boolean }
+): LineVerdict {
+  const isTray = commandCode.trim().toUpperCase() === "TRAY";
+  if (/Product not detected|^400$|^(500|501)$|No detection|Sensor already/i.test(line)) {
+    return "error";
+  }
+  if (isTray) {
+    return /^200$/i.test(line) ? "ok" : "pending";
+  }
+  if (/Turning off motors/i.test(line)) return "ok";
+  if (/Product drop detected/i.test(line)) {
+    sawDrop.value = true;
+    return "pending";
+  }
+  if (sawDrop.value && /^200$/i.test(line)) return "ok";
+  return "pending";
+}
+
 export async function stm32Dispense(
   cfg: Stm32Config,
   productCode: string,
@@ -88,12 +119,6 @@ export async function stm32Dispense(
 
   const commandPrefix = opts?.commandPrefix ?? "RQ";
   const commandSuffix = opts?.commandSuffix ?? "\r\n";
-  // Match success patterns - require "Stopping motors" to confirm dispense completion
-  // This prevents false positives from early sensor triggers
-  const okPattern =
-    opts?.okPattern ??
-    /Stopping motors|Request sequence finished|^200$|Response 200/i;
-  const errorPattern = opts?.errorPattern ?? /^ERROR\b/i;
 
   const effectiveCode = code.toUpperCase().startsWith(commandPrefix.toUpperCase()) ? code : `${commandPrefix}${code}`;
   const command = `${effectiveCode}${commandSuffix}`;
@@ -129,6 +154,7 @@ export async function stm32Dispense(
         cleanup();
         reject(new Error("STM32 response timeout"));
       }, cfg.timeoutMs);
+      const sawDrop = { value: false };
 
       const onData = (data: string | Buffer) => {
         const line = normalizeLine(typeof data === "string" ? data : data.toString("utf8"));
@@ -136,12 +162,12 @@ export async function stm32Dispense(
 
         rawLines.push(line);
 
-        if (okPattern.test(line)) {
+        const verdict = classifyDispenseLine(line, code, sawDrop);
+        if (verdict === "ok") {
           cleanup();
           return resolve({ rawLines, okLine: line });
         }
-
-        if (errorPattern.test(line)) {
+        if (verdict === "error") {
           cleanup();
           return resolve({ rawLines, errorLine: line });
         }
@@ -242,7 +268,7 @@ export async function stm32DispenseMany(
 
   const runOne = async (
     code: string,
-    patterns?: { okPattern?: RegExp; errorPattern?: RegExp },
+    _patterns?: { okPattern?: RegExp; errorPattern?: RegExp },
     prefixOverride?: string
   ): Promise<DispenseResult> => {
     const rawLines: string[] = [];
@@ -250,14 +276,6 @@ export async function stm32DispenseMany(
     const effectiveCode =
       prefix.length > 0 && code.toUpperCase().startsWith(prefix.toUpperCase()) ? code : `${prefix}${code}`;
     const command = `${effectiveCode}${commandSuffix}`;
-
-    // For TRAY commands, wait for "200" which indicates door closed and cycle complete
-    // This ensures user has time to pick up products and close door before next dispense
-    const isTrayCommand = code.trim().toUpperCase() === "TRAY";
-    const trayOkPattern = /^200$/i;
-    
-    const ok = isTrayCommand ? trayOkPattern : (patterns?.okPattern ?? okPattern);
-    const err = patterns?.errorPattern ?? errorPattern;
 
     await new Promise<void>((resolve, reject) => {
       port.write(command, (err) => {
@@ -271,18 +289,19 @@ export async function stm32DispenseMany(
         cleanup();
         reject(new Error("STM32 response timeout"));
       }, cfg.timeoutMs);
+      const sawDrop = { value: false };
 
       const onData = (data: string | Buffer) => {
         const line = normalizeLine(typeof data === "string" ? data : data.toString("utf8"));
         if (!line) return;
         rawLines.push(line);
 
-        if (ok.test(line)) {
+        const verdict = classifyDispenseLine(line, code, sawDrop);
+        if (verdict === "ok") {
           cleanup();
           return resolve({ rawLines, okLine: line });
         }
-
-        if (err.test(line)) {
+        if (verdict === "error") {
           cleanup();
           return resolve({ rawLines, errorLine: line });
         }
