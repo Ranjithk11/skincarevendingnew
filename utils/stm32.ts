@@ -65,26 +65,12 @@ type LineVerdict = "pending" | "ok" | "error";
 type LinePatterns = { okPattern?: RegExp; errorPattern?: RegExp };
 
 type VendWatch = {
-  /** When the board printed "Dispensing now" and the belt actually started. */
-  dispenseAt: number | null;
-  /** A sensor trip that happened only after the belt had time to move the product. */
+  /** The board printed "Product drop detected" for this vend. */
   landed: boolean;
-  /** Sensor tripped as soon as the belt started. The product has not landed. */
-  falseDrop: boolean;
 };
 
-/**
- * Machine 5 prints "Product drop detected" on the first sensor change, then
- * keeps the belt on for DROPDELAY (6s) before "Stopping motors". A trip in the
- * first moments is the motor starting, not a product on the tray.
- */
-const MIN_BELT_BEFORE_DROP_MS = 2000;
-
-/** Leave the tray at the slot after the belt stops so the product can finish landing. */
-const TRAY_WAIT_AFTER_LAND_MS = 8000;
-
 function newVendWatch(): VendWatch {
-  return { dispenseAt: null, landed: false, falseDrop: false };
+  return { landed: false };
 }
 
 /**
@@ -136,9 +122,10 @@ function isProductVendCommand(commandCode: string): boolean {
 }
 
 /**
- * Machine 5 RQ does not home the tray. It prints "Dispensing now", runs the
- * belt, then "Product drop detected", waits, then "Stopping motors" and
- * "Turning off motors". Only a later TRAY command homes the tray.
+ * Machine 5 RQ does not home the tray. It prints "Product drop detected",
+ * keeps the belt running so the product can land, then "Stopping motors"
+ * and "Turning off motors". The kiosk sends TRAY only after that, which is
+ * what brings the tray home.
  * A bare "Turning off motors" is not a landing — motorsDisable() prints it
  * whenever the coil turns off, including when the product was not detected.
  * TRAY is finished only by the final "200" after the door closes.
@@ -169,32 +156,17 @@ function classifyDispenseLine(
     return "pending";
   }
 
-  if (/Dispensing now/i.test(line)) {
-    watch.dispenseAt = Date.now();
-    watch.landed = false;
-    watch.falseDrop = false;
-    return "pending";
-  }
   // Timeout text is "Product not detected, returning home". The sketch does
   // not home on that line. Do not follow it with TRAY.
   if (/Product not detected|^400$|^(500|501)$|No detection|Sensor already/i.test(line)) {
     return "error";
   }
   if (/Product drop detected/i.test(line)) {
-    const elapsed = watch.dispenseAt == null ? null : Date.now() - watch.dispenseAt;
-    if (elapsed != null && elapsed < MIN_BELT_BEFORE_DROP_MS) {
-      watch.falseDrop = true;
-      watch.landed = false;
-      return "pending";
-    }
-    watch.falseDrop = false;
     watch.landed = true;
     return "pending";
   }
-  if (/Stopping motors|Turning off motors/i.test(line)) {
-    if (watch.falseDrop) return "error";
-    if (watch.landed) return "ok";
-  }
+  // The sketch prints these only after the product has had time to land.
+  if (watch.landed && /Stopping motors|Turning off motors/i.test(line)) return "ok";
   return "pending";
 }
 
@@ -281,10 +253,7 @@ export async function stm32Dispense(
         }
         if (verdict === "error") {
           cleanup();
-          return resolve({
-            rawLines,
-            errorLine: watch.falseDrop ? "Product did not land" : line,
-          });
+          return resolve({ rawLines, errorLine: line });
         }
       };
 
@@ -419,10 +388,7 @@ export async function stm32DispenseMany(
         }
         if (verdict === "error") {
           cleanup();
-          return resolve({
-            rawLines,
-            errorLine: watch.falseDrop ? "Product did not land" : line,
-          });
+          return resolve({ rawLines, errorLine: line });
         }
       };
 
@@ -452,23 +418,11 @@ export async function stm32DispenseMany(
     for (const code of normalized) {
       const isTray = code.trim().toUpperCase() === "TRAY";
       console.log(`[STM32] Sending command: ${code}, isTray: ${isTray}`);
-      let res = await runOne(code);
-      // A trip in the first 2s is the belt starting, not a product on the tray.
-      // Run that same slot again. The sketch leaves the tray where it is.
-      if (
-        res.errorLine &&
-        /did not land/i.test(res.errorLine) &&
-        isProductVendCommand(code)
-      ) {
-        console.log(`[STM32] ${code}: product had not landed. Running the belt again. Tray stays at the slot.`);
-        res = await runOne(code);
-      }
+      const res = await runOne(code);
       console.log(`[STM32] Response for ${code}:`, res.okLine || res.errorLine, "rawLines:", res.rawLines);
       results.push({ productCode: code, result: res });
       if (res.errorLine) break;
-      if (res.okLine && isProductVendCommand(code)) {
-        await sleep(Math.max(delayBetweenCommandsMs, TRAY_WAIT_AFTER_LAND_MS));
-      } else if (delayBetweenCommandsMs > 0) {
+      if (delayBetweenCommandsMs > 0) {
         await sleep(delayBetweenCommandsMs);
       }
     }
