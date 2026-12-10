@@ -60,38 +60,91 @@ function normalizeLine(line: string): string {
   return line.replace(/[\r\n]+/g, "").trim();
 }
 
-/** Drop bytes already sitting on the port so a previous serial-monitor line cannot finish this vend. */
-function discardStaleSerial(parser: { on: Function; off: Function }): Promise<void> {
-  return new Promise((resolve) => {
-    const ignore = () => {};
-    parser.on("data", ignore);
-    setTimeout(() => {
-      parser.off("data", ignore);
-      resolve();
-    }, 300);
-  });
-}
-
 type LineVerdict = "pending" | "ok" | "error";
 
+type LinePatterns = { okPattern?: RegExp; errorPattern?: RegExp };
+
 /**
- * This board's RQ keeps the tray at the slot until the product drops.
- * It prints "Product drop detected", waits, then "Stopping motors" /
- * "Turning off motors". Only a later TRAY command homes the tray.
- * "Turning off motors" by itself is not success — motorsDisable() prints
- * that line whenever the coil turns off, including before a drop.
+ * Opening the COM port pulses reset. The sketch prints "Welcome" once Serial
+ * is up, then finishes the I/O chips before loop(). Wait for that banner so
+ * RQ / HOME / REOPEN are not written into the bootloader, and raise DTR so
+ * the board is not held in reset (which leaves the tray sitting and the belt off).
+ */
+async function armBoard(
+  port: { set: Function },
+  parser: { on: Function; off: Function }
+): Promise<void> {
+  const ready = new Promise<void>((resolve) => {
+    let settled = false;
+    let afterWelcome: ReturnType<typeof setTimeout> | undefined;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(giveUp);
+      clearTimeout(afterWelcome);
+      parser.off("data", onData);
+      resolve();
+    };
+    const onData = (data: string | Buffer) => {
+      const line = normalizeLine(typeof data === "string" ? data : data.toString("utf8"));
+      if (/Welcome/i.test(line) && !afterWelcome) {
+        afterWelcome = setTimeout(finish, 600);
+      }
+    };
+    giveUp = setTimeout(finish, 2500);
+    parser.on("data", onData);
+  });
+
+  await new Promise<void>((resolve, reject) => {
+    port.set({ dtr: true, rts: true }, (err: Error | null) => (err ? reject(err) : resolve()));
+  });
+  await ready;
+}
+
+/** Slot vend (RQ or a bare motor number). HOME, REOPEN, TRAY, and M are not vends. */
+function isProductVendCommand(commandCode: string): boolean {
+  const c = commandCode.trim().toUpperCase();
+  if (!c || c === "TRAY") return false;
+  if (/^(HOME|REOPEN|STEP|STOP|STATUS|HELP|TESTARRAY|M)/.test(c)) return false;
+  return true;
+}
+
+/**
+ * RQ keeps the tray at the slot and runs the belt until the product drops.
+ * Success is "Product drop detected" and then "Stopping motors" /
+ * "Turning off motors". A bare "Turning off motors" is not success —
+ * motorsDisable() prints it whenever the coil turns off.
+ * TRAY is finished only by the final "200" after the door closes.
+ * HOME, REOPEN, and M use their own success lines.
  */
 function classifyDispenseLine(
   line: string,
   commandCode: string,
-  sawDrop: { value: boolean }
+  sawDrop: { value: boolean },
+  patterns?: LinePatterns
 ): LineVerdict {
-  const isTray = commandCode.trim().toUpperCase() === "TRAY";
+  const code = commandCode.trim().toUpperCase();
+  if (code === "TRAY") {
+    if (/^200$/.test(line)) return "ok";
+    if (/Endstop error|Unknown command|command invalid/i.test(line)) return "error";
+    return "pending";
+  }
+
+  if (!isProductVendCommand(commandCode)) {
+    if (patterns?.errorPattern?.test(line)) return "error";
+    if (patterns?.okPattern) {
+      return patterns.okPattern.test(line) ? "ok" : "pending";
+    }
+    if (/^200$/.test(line) || /REOPEN complete|Homed axis successfully|Motor test complete/i.test(line)) {
+      return "ok";
+    }
+    if (/Endstop error|Unknown command|command invalid/i.test(line)) return "error";
+    return "pending";
+  }
+
   if (/Product not detected|^400$|^(500|501)$|No detection|Sensor already/i.test(line)) {
     return "error";
-  }
-  if (isTray) {
-    return /^200$/i.test(line) ? "ok" : "pending";
   }
   if (/Product drop detected/i.test(line)) {
     sawDrop.value = true;
@@ -152,7 +205,7 @@ export async function stm32Dispense(
     await new Promise<void>((resolve, reject) => {
       port.open((err) => (err ? reject(err) : resolve()));
     });
-    await discardStaleSerial(parser);
+    await armBoard(port, parser);
 
     await new Promise<void>((resolve, reject) => {
       port.write(command, (err) => {
@@ -174,7 +227,10 @@ export async function stm32Dispense(
 
         rawLines.push(line);
 
-        const verdict = classifyDispenseLine(line, code, sawDrop);
+        const verdict = classifyDispenseLine(line, code, sawDrop, {
+          okPattern: opts?.okPattern,
+          errorPattern: opts?.errorPattern,
+        });
         if (verdict === "ok") {
           cleanup();
           return resolve({ rawLines, okLine: line });
@@ -309,7 +365,7 @@ export async function stm32DispenseMany(
         if (!line) return;
         rawLines.push(line);
 
-        const verdict = classifyDispenseLine(line, code, sawDrop);
+        const verdict = classifyDispenseLine(line, code, sawDrop, _patterns);
         if (verdict === "ok") {
           cleanup();
           return resolve({ rawLines, okLine: line });
@@ -340,7 +396,7 @@ export async function stm32DispenseMany(
     await new Promise<void>((resolve, reject) => {
       port.open((err) => (err ? reject(err) : resolve()));
     });
-    await discardStaleSerial(parser);
+    await armBoard(port, parser);
 
     const results: Array<{ productCode: string; result: DispenseResult }> = [];
     for (const code of normalized) {

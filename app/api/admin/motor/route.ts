@@ -1,6 +1,16 @@
 import { NextRequest, NextResponse } from "next/server";
 import { stm32Dispense, getStm32Config } from "@/utils/stm32";
 
+/** Same motor number a customer vend uses (STM32_SLOT_ID_OFFSET, usually -1). */
+function firmwareMotorNumber(slotId: string): string {
+  const n = Number(String(slotId).trim());
+  const raw = process.env.STM32_SLOT_ID_OFFSET;
+  const offset = raw != null && String(raw).trim() !== "" ? Number(raw) : 0;
+  if (!Number.isFinite(n)) return String(slotId).trim();
+  if (!Number.isFinite(offset) || offset === 0) return String(Math.trunc(n));
+  return String(Math.trunc(n + offset));
+}
+
 // POST motor control command
 // Connects to real STM32 hardware via serial port
 export async function POST(request: NextRequest) {
@@ -61,10 +71,43 @@ export async function POST(request: NextRequest) {
         });
       }
       
+      // M<motor> spins that belt for a few seconds. Previously "test" returned
+      // success without writing to the board, so the belt never moved.
+      if (action === "test") {
+        try {
+          const motorId = firmwareMotorNumber(slotId);
+          const result = await stm32Dispense(cfg, `M${motorId}`, {
+            commandPrefix: "",
+            okPattern: /Motor test complete/i,
+            errorPattern: /Unknown command|command invalid|Endstop error/i,
+          });
+          if (!result.okLine || result.errorLine) {
+            return NextResponse.json({
+              success: false,
+              message: result.errorLine || "Motor test did not finish",
+              rawLines: result.rawLines,
+            }, { status: 500 });
+          }
+          return NextResponse.json({
+            success: true,
+            message: `Motor test complete for slot ${slotId}`,
+            response: result.okLine,
+            rawLines: result.rawLines,
+          });
+        } catch (err) {
+          const error = err instanceof Error ? err : new Error(String(err));
+          console.error("[STM32] Motor test error:", error);
+          return NextResponse.json({
+            success: false,
+            message: error.message,
+          }, { status: 500 });
+        }
+      }
+
       // Send RQ command to STM32 for dispense
       if (action === "dispense") {
         try {
-          const result = await stm32Dispense(cfg, slotId);
+          const result = await stm32Dispense(cfg, firmwareMotorNumber(slotId));
           
           if (result.okLine) {
             try {
@@ -126,7 +169,7 @@ export async function POST(request: NextRequest) {
         // Treat homing prints as success so UI doesn't show false errors.
         const result = await stm32Dispense(cfg, "HOME0", {
           commandPrefix: "",
-          okPattern: /Homed axis successfully|Moving toward endstop|Endstop already trigerred/i,
+          okPattern: /Homed axis successfully/i,
           errorPattern: /Endstop error|Invalid stepper Motor selected|Unknown command/i,
         });
         
@@ -171,7 +214,7 @@ export async function POST(request: NextRequest) {
         const result = await stm32Dispense(cfg, "REOPEN", {
           commandPrefix: "",
           okPattern: /REOPEN complete|^200$/i,
-          errorPattern: /error|fail|invalid/i,
+          errorPattern: /Endstop error|Unknown command|command invalid/i,
         });
         
         return NextResponse.json({
