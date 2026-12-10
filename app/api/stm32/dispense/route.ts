@@ -146,6 +146,8 @@ export async function POST(req: Request) {
       // board and pulls the tray home before the product has landed.
       const batch = await stm32DispenseMany(cfg, [productCode], {
         finalizeCommand: shouldAutoTray ? "TRAY" : undefined,
+        // Tray stays at the slot until the product has had time to land.
+        delayBeforeFinalizeMs: getEnvNumber("STM32_DELAY_BEFORE_FINALIZE_MS") ?? 3000,
       });
       for (const { productCode: code, result: res } of batch) {
         results.push({

@@ -89,10 +89,12 @@ async function armBoard(
     const onData = (data: string | Buffer) => {
       const line = normalizeLine(typeof data === "string" ? data : data.toString("utf8"));
       if (/Welcome/i.test(line) && !afterWelcome) {
-        afterWelcome = setTimeout(finish, 600);
+        // Welcome is printed before the sensor chips finish starting.
+        // Sending RQ in that window makes the first sensor read look like a drop.
+        afterWelcome = setTimeout(finish, 2000);
       }
     };
-    giveUp = setTimeout(finish, 2500);
+    giveUp = setTimeout(finish, 8000);
     parser.on("data", onData);
   });
 
