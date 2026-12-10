@@ -60,15 +60,26 @@ function normalizeLine(line: string): string {
   return line.replace(/[\r\n]+/g, "").trim();
 }
 
+/** Drop bytes already sitting on the port so a previous serial-monitor line cannot finish this vend. */
+function discardStaleSerial(parser: { on: Function; off: Function }): Promise<void> {
+  return new Promise((resolve) => {
+    const ignore = () => {};
+    parser.on("data", ignore);
+    setTimeout(() => {
+      parser.off("data", ignore);
+      resolve();
+    }, 300);
+  });
+}
+
 type LineVerdict = "pending" | "ok" | "error";
 
 /**
- * RQ must not finish on tray lines. A bare "200" or "Closing door" used to end
- * the motor step early, and the kiosk then sent TRAY, which homes the tray
- * before the product has fallen onto it.
- * Success is "Product drop detected" followed by 200, or the legacy
- * "Turning off motors" line. If the product is missing, the board keeps the
- * belt running (60s on current firmware) and then reports "Product not detected".
+ * This board's RQ keeps the tray at the slot until the product drops.
+ * It prints "Product drop detected", waits, then "Stopping motors" /
+ * "Turning off motors". Only a later TRAY command homes the tray.
+ * "Turning off motors" by itself is not success — motorsDisable() prints
+ * that line whenever the coil turns off, including before a drop.
  */
 function classifyDispenseLine(
   line: string,
@@ -82,12 +93,11 @@ function classifyDispenseLine(
   if (isTray) {
     return /^200$/i.test(line) ? "ok" : "pending";
   }
-  if (/Turning off motors/i.test(line)) return "ok";
   if (/Product drop detected/i.test(line)) {
     sawDrop.value = true;
     return "pending";
   }
-  if (sawDrop.value && /^200$/i.test(line)) return "ok";
+  if (sawDrop.value && /Stopping motors|Turning off motors/i.test(line)) return "ok";
   return "pending";
 }
 
@@ -131,6 +141,7 @@ export async function stm32Dispense(
     path: cfg.port,
     baudRate: cfg.baudRate,
     autoOpen: false,
+    hupcl: false,
   });
 
   const parser = port.pipe(new ReadlineParser({ delimiter: "\n" }));
@@ -141,6 +152,7 @@ export async function stm32Dispense(
     await new Promise<void>((resolve, reject) => {
       port.open((err) => (err ? reject(err) : resolve()));
     });
+    await discardStaleSerial(parser);
 
     await new Promise<void>((resolve, reject) => {
       port.write(command, (err) => {
@@ -262,6 +274,7 @@ export async function stm32DispenseMany(
     path: cfg.port,
     baudRate: cfg.baudRate,
     autoOpen: false,
+    hupcl: false,
   });
 
   const parser = port.pipe(new ReadlineParser({ delimiter: "\n" }));
@@ -327,6 +340,7 @@ export async function stm32DispenseMany(
     await new Promise<void>((resolve, reject) => {
       port.open((err) => (err ? reject(err) : resolve()));
     });
+    await discardStaleSerial(parser);
 
     const results: Array<{ productCode: string; result: DispenseResult }> = [];
     for (const code of normalized) {

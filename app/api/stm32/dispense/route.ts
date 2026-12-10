@@ -140,34 +140,25 @@ export async function POST(req: Request) {
 
     if (normalized.length === 1) {
       const productCode = normalized[0];
-      sentCommands = [productCode];
-      const res = await stm32Dispense(cfg, productCode, {
-        okPattern: /Turning off motors/i,
-        errorPattern: /^(500|501)$|No detection|Sensor already/i,
-      });
-      results.push({
-        productCode,
-        ok: Boolean(res.okLine) && !res.errorLine,
-        okLine: res.okLine,
-        errorLine: res.errorLine,
-        rawLines: res.rawLines,
-      });
-
       const shouldAutoTray = getEnvBoolean("STM32_AUTO_TRAY_AFTER_SINGLE");
-      if (shouldAutoTray && Boolean(res.okLine) && !res.errorLine) {
-        sentCommands = [...sentCommands, "TRAY"];
-        const trayRes = await stm32Dispense(cfg, "TRAY", {
-          commandPrefix: "",
-          okPattern: /^200$|Closing door|Waiting 5s for pickup/i,
-          errorPattern: /^(500|501)$|No detection|Sensor already/i,
-        });
+      sentCommands = shouldAutoTray ? [productCode, "TRAY"] : [productCode];
+      // One serial session: closing the port between RQ and TRAY resets the
+      // board and pulls the tray home before the product has landed.
+      const batch = await stm32DispenseMany(cfg, [productCode], {
+        finalizeCommand: shouldAutoTray ? "TRAY" : undefined,
+      });
+      for (const { productCode: code, result: res } of batch) {
         results.push({
-          productCode: "TRAY",
-          ok: Boolean(trayRes.okLine) && !trayRes.errorLine,
-          okLine: trayRes.okLine,
-          errorLine: trayRes.errorLine,
-          rawLines: trayRes.rawLines,
+          productCode: code,
+          ok: Boolean(res.okLine) && !res.errorLine,
+          okLine: res.okLine,
+          errorLine: res.errorLine,
+          rawLines: res.rawLines,
         });
+      }
+      if (!shouldAutoTray) sentCommands = [productCode];
+      else if (!results.every((r) => r.ok)) {
+        sentCommands = results.map((r) => r.productCode);
       }
     } else {
       const delayBetweenCommandsMs = getEnvNumber("STM32_DELAY_BETWEEN_COMMANDS_MS") ?? 0;
