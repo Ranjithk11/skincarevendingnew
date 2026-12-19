@@ -7,6 +7,8 @@ type CatalogProduct = {
   id?: string;
   name?: string;
   discount?: unknown;
+  retailPrice?: number;
+  retail_price?: number;
 };
 
 function indexProduct(map: Map<string, CatalogProduct>, product: CatalogProduct) {
@@ -67,4 +69,9 @@ export function findCatalogProduct(
 
 export function catalogDiscountPercent(product: CatalogProduct | undefined): number {
   return readDiscountPercent(product?.discount);
+}
+
+export function catalogRetailPrice(product: CatalogProduct | undefined): number {
+  const raw = Number(product?.retailPrice ?? product?.retail_price ?? 0);
+  return Number.isFinite(raw) && raw > 0 ? raw : 0;
 }

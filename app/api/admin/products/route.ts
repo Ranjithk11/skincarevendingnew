@@ -80,10 +80,13 @@ async function applyOverrides(products: any[]) {
         readDiscountPercent(product.discount) ||
         slotDiscount;
       const resolvedDiscount = percent > 0 ? { value: percent } : null;
+      const catalogPrice = Number(product.retail_price ?? product.retailPrice ?? 0);
       const resolvedRetailPrice =
-        override?.retail_price !== undefined && override?.retail_price !== null
-          ? override.retail_price
-          : slotRetailPrice ?? product.retail_price;
+        Number.isFinite(catalogPrice) && catalogPrice > 0
+          ? catalogPrice
+          : override?.retail_price !== undefined && override?.retail_price !== null
+            ? override.retail_price
+            : slotRetailPrice ?? product.retail_price;
       
       if (override) {
         const quantity = totalQuantity;
@@ -92,6 +95,7 @@ async function applyOverrides(products: any[]) {
           name: override.name ?? product.name,
           category: override.category ?? product.category,
           retail_price: resolvedRetailPrice,
+          retailPrice: resolvedRetailPrice,
           quantity,
           in_stock: quantity > 0,
           slot_ids: slotIds,
@@ -101,6 +105,7 @@ async function applyOverrides(products: any[]) {
       return {
         ...product,
         retail_price: resolvedRetailPrice,
+        retailPrice: resolvedRetailPrice,
         quantity: totalQuantity,
         in_stock: totalQuantity > 0,
         slot_ids: slotIds,

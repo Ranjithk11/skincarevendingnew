@@ -1,13 +1,14 @@
 import { NextResponse } from "next/server";
 import {
   catalogDiscountPercent,
+  catalogRetailPrice,
   findCatalogProduct,
   loadCatalogProductMap,
 } from "@/lib/catalog-discounts";
 
 export const dynamic = "force-dynamic";
 
-// POST - Sync all slot discounts from the catalog discount object.
+// POST - Sync slot prices and discounts from the live catalog.
 export async function POST() {
   try {
     const productMap = await loadCatalogProductMap();
@@ -41,19 +42,28 @@ export async function POST() {
       }
 
       const percent = catalogDiscountPercent(product);
-      const current = Number(slot.discount_value);
-      if (Number.isFinite(current) && current === percent) {
+      const catalogPrice = catalogRetailPrice(product);
+      const currentDiscount = Number(slot.discount_value);
+      const currentPrice = Number(slot.retail_price);
+      const discountSame = Number.isFinite(currentDiscount) && currentDiscount === percent;
+      const priceSame =
+        catalogPrice <= 0 || (Number.isFinite(currentPrice) && currentPrice === catalogPrice);
+      if (discountSame && priceSame) {
         unchanged++;
         continue;
       }
 
+      const nextPrice = catalogPrice > 0 ? catalogPrice : slot.retail_price;
       sqliteDb.assignProductToSlot(slot.slot_id, slot.product_id, slot.quantity || 0, {
         name: slot.product_name,
         category: slot.category,
-        retail_price: slot.retail_price,
+        retail_price: nextPrice,
         image_url: slot.image_url,
         discount_value: percent,
       });
+      if (catalogPrice > 0) {
+        sqliteDb.setProductOverride(String(slot.product_id), { retail_price: catalogPrice });
+      }
       updated++;
     }
 

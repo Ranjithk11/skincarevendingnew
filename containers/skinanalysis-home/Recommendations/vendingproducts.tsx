@@ -13,6 +13,7 @@ import {
   productMatchesCategoryFilter,
   type SlotsMap,
 } from "@/lib/product-slot-utils";
+import { SLOT_DISCOUNTS_SYNCED_EVENT } from "@/components/StartupSync";
 import {
   fetchCatalogBrands,
   fetchCatalogCategories,
@@ -129,6 +130,7 @@ export default function VendingProducts({ data }: Props) {
   const [rawSlotsData, setRawSlotsData] = useState<unknown>({});
   const [slotsMap, setSlotsMap] = useState<SlotsMap>({});
   const [isLoading, setIsLoading] = useState(false);
+  const [catalogRefresh, setCatalogRefresh] = useState(0);
 
   // State for category/brand images
   const [categoryImages, setCategoryImages] = useState<Record<string, string | undefined>>({});
@@ -141,7 +143,7 @@ export default function VendingProducts({ data }: Props) {
   useEffect(() => {
     const fetchSlots = async () => {
       try {
-        const res = await fetch("/api/admin/slots");
+        const res = await fetch("/api/admin/slots", { cache: "no-store" });
         if (res.ok) {
           const slotsData = await res.json();
           setRawSlotsData(slotsData);
@@ -151,7 +153,13 @@ export default function VendingProducts({ data }: Props) {
         console.warn("Failed to fetch slots:", err);
       }
     };
-    fetchSlots();
+    void fetchSlots();
+    const onSynced = () => {
+      void fetchSlots();
+      setCatalogRefresh((n) => n + 1);
+    };
+    window.addEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onSynced);
+    return () => window.removeEventListener(SLOT_DISCOUNTS_SYNCED_EVENT, onSynced);
   }, []);
 
   const selectedBrandName = useMemo(() => {
@@ -255,7 +263,9 @@ export default function VendingProducts({ data }: Props) {
         setIsLoading(true);
         const params = new URLSearchParams();
         params.set("page", "1");
-        params.set("limit", "1000");
+        params.set("limit", "100");
+        params.set("fetchAll", "1");
+        params.set("lite", "1");
         params.set("hasBrand", "true");
         params.set("isShopifyAvailable", "true");
         if (selectedCategory !== "all") params.set("catId", selectedCategory);
@@ -281,7 +291,7 @@ export default function VendingProducts({ data }: Props) {
 
     fetchProducts();
     return () => { cancelled = true; };
-  }, [selectedCategory, selectedBrand]);
+  }, [selectedCategory, selectedBrand, catalogRefresh]);
 
   // Refresh icons when slot inventory loads/changes.
   useEffect(() => {

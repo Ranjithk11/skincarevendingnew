@@ -234,40 +234,51 @@ export default function SlotsPage() {
     discountBackfillStarted.current = true;
     const updates: Record<number, number> = {};
 
+    const priceUpdates: Record<number, number> = {};
+
     Object.values(slotsData).forEach((slot) => {
       if (!slot.product_id) return;
 
       const product = findProductInMap(productsMap, slot.product_id);
       const discountVal = readDiscountPercent((product as any)?.discount);
-      const current = Number(slot.discount_value);
-      if (Number.isFinite(current) && current === discountVal) return;
+      const catalogPrice = Number((product as any)?.retailPrice ?? (product as any)?.retail_price ?? 0);
+      const currentDiscount = Number(slot.discount_value);
+      const currentPrice = Number(slot.retail_price);
+      const discountChanged = !(Number.isFinite(currentDiscount) && currentDiscount === discountVal);
+      const priceChanged = catalogPrice > 0 && currentPrice !== catalogPrice;
+      if (!discountChanged && !priceChanged) return;
 
-      if (discountVal > 0 || (Number.isFinite(current) && current > 0)) {
+      if (discountChanged && (discountVal > 0 || (Number.isFinite(currentDiscount) && currentDiscount > 0))) {
         updates[slot.slot_id] = discountVal;
-        fetch("/api/admin/slots", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            slot_id: slot.slot_id,
-            product_id: slot.product_id,
-            quantity: slot.quantity,
-            product_name: slot.product_name,
-            category: slot.category,
-            retail_price: slot.retail_price,
-            image_url: slot.image_url,
-            discount_value: discountVal,
-          }),
-        }).catch(() => {});
       }
+      if (priceChanged) priceUpdates[slot.slot_id] = catalogPrice;
+      fetch("/api/admin/slots", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          slot_id: slot.slot_id,
+          product_id: slot.product_id,
+          quantity: slot.quantity,
+          product_name: slot.product_name,
+          category: slot.category,
+          retail_price: catalogPrice > 0 ? catalogPrice : slot.retail_price,
+          image_url: slot.image_url,
+          discount_value: discountVal,
+        }),
+      }).catch(() => {});
     });
 
     // Batch update local state once
-    if (Object.keys(updates).length > 0) {
+    if (Object.keys(updates).length > 0 || Object.keys(priceUpdates).length > 0) {
       setSlotsData((prev) => {
         const next = { ...prev };
         for (const [slotId, discountVal] of Object.entries(updates)) {
           const id = Number(slotId);
           if (next[id]) next[id] = { ...next[id], discount_value: discountVal };
+        }
+        for (const [slotId, price] of Object.entries(priceUpdates)) {
+          const id = Number(slotId);
+          if (next[id]) next[id] = { ...next[id], retail_price: price };
         }
         return next;
       });

@@ -241,6 +241,7 @@ export default function AdminDashboardPage() {
     catalogPrice: number,
     adminMatch?: InventoryProductRow
   ): number => {
+    if (Number.isFinite(catalogPrice) && catalogPrice > 0) return catalogPrice;
     const slotPrice = getSlotRetailPriceForProduct(productId, slotsData);
     if (slotPrice !== undefined) return slotPrice;
     if (adminMatch?.retail_price !== undefined && adminMatch.retail_price !== null) {

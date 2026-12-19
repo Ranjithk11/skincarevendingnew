@@ -181,6 +181,17 @@ export function isProductInMachine(product: any, slotsMap: SlotsMap): boolean {
   return (getSlotInfoForProduct(product, slotsMap)?.quantity ?? 0) > 0;
 }
 
+/** Catalog MRP when present; otherwise the stored slot price. */
+export function resolveProductRetailPrice(product: any, slotsData?: unknown): number {
+  const catalogPrice = Number(product?.retailPrice ?? product?.retail_price ?? 0);
+  if (Number.isFinite(catalogPrice) && catalogPrice > 0) return catalogPrice;
+  const slotPrice = getSlotRetailPriceForProduct(product?._id || product?.id, slotsData);
+  if (typeof slotPrice === "number" && Number.isFinite(slotPrice) && slotPrice > 0) {
+    return slotPrice;
+  }
+  return 0;
+}
+
 /** Machine slot price (includes override enrichment from slots GET). */
 export function getSlotRetailPriceForProduct(
   productId: unknown,

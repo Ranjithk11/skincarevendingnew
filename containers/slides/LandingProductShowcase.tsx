@@ -11,7 +11,7 @@ import { SLOT_DISCOUNTS_SYNCED_EVENT } from "@/components/StartupSync";
 import {
   getProductQuantityFromSlots,
   getProductSlotNumbersFromSlots,
-  getSlotRetailPriceForProduct,
+  resolveProductRetailPrice,
   mergeCatalogWithSlotProducts,
   normalizeProductDiscount,
 } from "@/lib/product-slot-utils";
@@ -93,14 +93,7 @@ function toDeal(product: any, slotsData: unknown): DealProduct | null {
   if (qty <= 0) return null;
   const imageUrl = getCatalogProductImageUrl(product);
   if (!imageUrl) return null;
-  const slotPrice = getSlotRetailPriceForProduct(id, slotsData);
-  const catalogPrice = Number(product?.retailPrice ?? product?.retail_price ?? 0);
-  const retailPrice =
-    Number.isFinite(slotPrice) && (slotPrice as number) >= 50
-      ? (slotPrice as number)
-      : Number.isFinite(catalogPrice) && catalogPrice >= 50
-        ? catalogPrice
-        : slotPrice || catalogPrice;
+  const retailPrice = resolveProductRetailPrice(product, slotsData);
   if (!Number.isFinite(retailPrice) || retailPrice < 50) return null;
   const discountPct = Number(normalizeProductDiscount(product)?.value || 0);
   const slots = getProductSlotNumbersFromSlots(id, slotsData);

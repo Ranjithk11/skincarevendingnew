@@ -21,7 +21,7 @@ export function syncSlotDiscounts(): Promise<boolean> {
       const data = await res.json().catch(() => null);
       if (data?.success) {
         console.log(
-          `[StartupSync] Discounts synced: ${data.updated} updated, ${data.unchanged ?? data.skipped} unchanged, ${data.missing ?? 0} missing`
+          `[StartupSync] Catalog prices/discounts synced: ${data.updated} updated, ${data.unchanged ?? data.skipped} unchanged, ${data.missing ?? 0} missing`
         );
         return true;
       }
@@ -35,7 +35,7 @@ export function syncSlotDiscounts(): Promise<boolean> {
 }
 
 /**
- * Refreshes slot discounts from the catalog on every page.
+ * Refreshes slot prices and discounts from the catalog on every page.
  * Also periodically ticks the 9 AM + 6 PM IST 60-slot inventory webhook scheduler.
  * No UI rendered.
  */

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import {
   catalogDiscountPercent,
+  catalogRetailPrice,
   findCatalogProduct,
   loadCatalogProductMap,
 } from "@/lib/catalog-discounts";
@@ -55,27 +56,33 @@ export async function GET() {
   }
 }
 
-// Fetch product discount from the full catalog (not only the first page).
-async function fetchProductDiscount(productId: string, productName: string): Promise<number | null> {
+async function fetchCatalogPricing(
+  productId: string,
+  productName: string
+): Promise<{ discount: number | null; retailPrice: number | null }> {
+  const empty = { discount: null, retailPrice: null };
   try {
     const map = await loadCatalogProductMap();
     if (map.size === 0) {
-      console.warn("[fetchProductDiscount] Catalog fetch returned no products");
-      return null;
+      console.warn("[fetchCatalogPricing] Catalog fetch returned no products");
+      return empty;
     }
 
     const product = findCatalogProduct(map, productId, productName);
     if (!product) {
-      console.warn(`[fetchProductDiscount] Product not found: ${productId} / ${productName}`);
-      return null;
+      console.warn(`[fetchCatalogPricing] Product not found: ${productId} / ${productName}`);
+      return empty;
     }
 
     const percent = catalogDiscountPercent(product);
-    if (percent > 0) return percent;
-    return null;
+    const retailPrice = catalogRetailPrice(product);
+    return {
+      discount: percent > 0 ? percent : 0,
+      retailPrice: retailPrice > 0 ? retailPrice : null,
+    };
   } catch (error) {
-    console.error("[fetchProductDiscount] Error:", error);
-    return null;
+    console.error("[fetchCatalogPricing] Error:", error);
+    return empty;
   }
 }
 
@@ -114,7 +121,7 @@ export async function POST(request: NextRequest) {
     const previousProductId = existingSlot?.product_id ?? null;
     const previousProductName = existingSlot?.product_name ?? undefined;
 
-    const parsedRetailPrice =
+    let parsedRetailPrice =
       retail_price !== undefined && retail_price !== null && retail_price !== ""
         ? parseFloat(String(retail_price))
         : undefined;
@@ -124,17 +131,19 @@ export async function POST(request: NextRequest) {
 
     console.log(`[POST /api/admin/slots] Initial discount_value: ${discount_value}, finalDiscountValue: ${finalDiscountValue}`);
 
-    if (finalDiscountValue === undefined && product_id && product_name) {
-      console.log(`[POST /api/admin/slots] Auto-fetching discount for product: ${product_name} (${product_id})`);
-      const apiDiscount = await fetchProductDiscount(String(product_id), String(product_name));
-      if (apiDiscount && apiDiscount > 0) {
-        finalDiscountValue = apiDiscount;
-        console.log(`[POST /api/admin/slots] Found discount ${apiDiscount}% for ${product_name}`);
-      } else {
-        console.log(`[POST /api/admin/slots] No discount found for ${product_name}`);
+    if (product_id && product_name) {
+      const needsDiscount = finalDiscountValue === undefined;
+      const needsPrice = parsedRetailPrice === undefined || Number.isNaN(parsedRetailPrice);
+      if (needsDiscount || needsPrice) {
+        console.log(`[POST /api/admin/slots] Auto-fetching catalog price/discount for ${product_name} (${product_id})`);
+        const catalog = await fetchCatalogPricing(String(product_id), String(product_name));
+        if (needsDiscount && catalog.discount !== null) {
+          finalDiscountValue = catalog.discount;
+        }
+        if (needsPrice && catalog.retailPrice) {
+          parsedRetailPrice = catalog.retailPrice;
+        }
       }
-    } else {
-      console.log(`[POST /api/admin/slots] Skipping auto-fetch, discount already provided or missing product info`);
     }
 
     // Pass product info for external API products

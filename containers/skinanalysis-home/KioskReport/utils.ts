@@ -3,7 +3,7 @@ import {
   findProductInMap,
   getSlotDiscountMap,
   getSlotInfoForProduct,
-  getSlotRetailPriceForProduct,
+  resolveProductRetailPrice,
   getProductBrandId,
   getProductBrandName,
   indexProductsById,
@@ -1159,10 +1159,7 @@ function toReportProduct(product: any, slotsMap: ReturnType<typeof buildSlotsMap
   const slotInfo = getSlotInfoForProduct(product, slotsMap);
   if (!slotInfo || slotInfo.quantity <= 0) return null;
 
-  const slotPrice = getSlotRetailPriceForProduct(product?._id || product?.id, slotsData);
-  const retailPrice = Number(
-    slotPrice ?? product?.retailPrice ?? product?.retail_price ?? 0
-  );
+  const retailPrice = resolveProductRetailPrice(product, slotsData);
   const discount = normalizeProductDiscount(product, getSlotDiscountMap(slotsData));
   const discountValue = Number(discount?.value ?? 0);
   const imageUrl = extractProductImageUrl(product);
