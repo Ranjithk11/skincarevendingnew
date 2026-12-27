@@ -54,38 +54,26 @@ type DispenseResult = {
   rawLines: string[];
   okLine?: string;
   errorLine?: string;
-  /** Sensor tripped as soon as the belt started. The product has not landed yet. */
-  earlyDrop?: boolean;
 };
 
 function normalizeLine(line: string): string {
   return line.replace(/[\r\n]+/g, "").trim();
 }
 
-type LineVerdict = "pending" | "ok" | "error" | "early";
+type LineVerdict = "pending" | "ok" | "error";
 
 type LinePatterns = { okPattern?: RegExp; errorPattern?: RegExp };
 
 type VendWatch = {
-  /** When the board printed "Dispensing now" and the belt started. */
-  dispenseAt: number | null;
   /** The board printed "Product drop detected" for this vend. */
   landed: boolean;
-  /** The sensor tripped before the product could have reached the tray. */
-  fastDrop: boolean;
 };
 
-/**
- * A trip in the first few seconds is the belt starting, not a product on the tray.
- * The sketch then stops the belt. The kiosk must run it again and leave the tray put.
- */
-const MIN_BELT_BEFORE_DROP_MS = 4000;
-
 /** After a real landing, leave the tray at the slot so the product can finish falling. */
-const TRAY_WAIT_AFTER_LAND_MS = 12000;
+const TRAY_WAIT_AFTER_LAND_MS = 3000;
 
 function newVendWatch(): VendWatch {
-  return { dispenseAt: null, landed: false, fastDrop: false };
+  return { landed: false };
 }
 
 /**
@@ -150,8 +138,7 @@ function classifyDispenseLine(
   line: string,
   commandCode: string,
   watch: VendWatch,
-  patterns?: LinePatterns,
-  acceptFastDrop = false
+  patterns?: LinePatterns
 ): LineVerdict {
   const code = commandCode.trim().toUpperCase();
   if (code === "TRAY") {
@@ -173,9 +160,7 @@ function classifyDispenseLine(
   }
 
   if (/Dispensing now/i.test(line)) {
-    watch.dispenseAt = Date.now();
     watch.landed = false;
-    watch.fastDrop = false;
     return "pending";
   }
   // Timeout text is "Product not detected, returning home". The sketch does
@@ -184,16 +169,11 @@ function classifyDispenseLine(
     return "error";
   }
   if (/Product drop detected/i.test(line)) {
-    const elapsed = watch.dispenseAt == null ? null : Date.now() - watch.dispenseAt;
     watch.landed = true;
-    watch.fastDrop = elapsed != null && elapsed < MIN_BELT_BEFORE_DROP_MS;
-    console.log(
-      `[STM32] Product drop detected ${elapsed == null ? "with no belt start time" : `${elapsed}ms after the belt started`}`
-    );
+    console.log("[STM32] Product drop detected — treating as a successful vend");
     return "pending";
   }
   if (watch.landed && /Stopping motors|Turning off motors/i.test(line)) {
-    if (watch.fastDrop && !acceptFastDrop) return "early";
     return "ok";
   }
   return "pending";
@@ -276,11 +256,9 @@ export async function stm32Dispense(
           okPattern: opts?.okPattern,
           errorPattern: opts?.errorPattern,
         });
-        if (verdict === "ok" || verdict === "early") {
+        if (verdict === "ok") {
           cleanup();
-          return resolve(
-            verdict === "early" ? { rawLines, earlyDrop: true } : { rawLines, okLine: line }
-          );
+          return resolve({ rawLines, okLine: line });
         }
         if (verdict === "error") {
           cleanup();
@@ -385,8 +363,7 @@ export async function stm32DispenseMany(
   const runOne = async (
     code: string,
     _patterns?: { okPattern?: RegExp; errorPattern?: RegExp },
-    prefixOverride?: string,
-    acceptFastDrop = false
+    prefixOverride?: string
   ): Promise<DispenseResult> => {
     const rawLines: string[] = [];
     const prefix = typeof prefixOverride === "string" ? prefixOverride : commandPrefix;
@@ -413,12 +390,10 @@ export async function stm32DispenseMany(
         if (!line) return;
         rawLines.push(line);
 
-        const verdict = classifyDispenseLine(line, code, watch, _patterns, acceptFastDrop);
-        if (verdict === "ok" || verdict === "early") {
+        const verdict = classifyDispenseLine(line, code, watch, _patterns);
+        if (verdict === "ok") {
           cleanup();
-          return resolve(
-            verdict === "early" ? { rawLines, earlyDrop: true } : { rawLines, okLine: line }
-          );
+          return resolve({ rawLines, okLine: line });
         }
         if (verdict === "error") {
           cleanup();
@@ -452,16 +427,7 @@ export async function stm32DispenseMany(
     for (const code of normalized) {
       const isTray = code.trim().toUpperCase() === "TRAY";
       console.log(`[STM32] Sending command: ${code}, isTray: ${isTray}`);
-      let res = await runOne(code);
-      // The sketch stops the belt on the first sensor flicker. Run it again and
-      // leave the tray at the slot. A second flicker means the product is there.
-      if (res.earlyDrop && isProductVendCommand(code)) {
-        console.log(`[STM32] ${code}: sensor tripped before the product could land. Running the belt again. Tray stays.`);
-        res = await runOne(code, undefined, undefined, true);
-        if (res.earlyDrop) {
-          res = { ...res, okLine: "Product drop detected", earlyDrop: false };
-        }
-      }
+      const res = await runOne(code);
       console.log(`[STM32] Response for ${code}:`, res.okLine || res.errorLine, "rawLines:", res.rawLines);
       results.push({ productCode: code, result: res });
       if (res.errorLine) break;
