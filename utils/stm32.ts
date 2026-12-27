@@ -71,9 +71,92 @@ type VendWatch = {
 
 /** After a real landing, leave the tray at the slot so the product can finish falling. */
 const TRAY_WAIT_AFTER_LAND_MS = 3000;
+/** Let the detected item finish leaving the belt, then kill motors (firmware DROPDELAY is 6s). */
+const BELT_CLEAR_AFTER_DROP_MS = 400;
 
 function newVendWatch(): VendWatch {
   return { landed: false };
+}
+
+function sleep(ms: number) {
+  return new Promise<void>((resolve) => setTimeout(resolve, ms));
+}
+
+type SerialPortControl = {
+  set: (opts: { dtr: boolean; rts: boolean }, cb: (err: Error | null) => void) => void;
+  write: (data: string, cb: (err?: Error | null) => void) => void;
+  drain: (cb: (err?: Error | null) => void) => void;
+  isOpen: boolean;
+  open: (cb: (err: Error | null) => void) => void;
+  close: (cb?: (err?: Error | null) => void) => void;
+};
+
+async function setPortLines(port: SerialPortControl, dtr: boolean, rts: boolean): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    port.set({ dtr, rts }, (err) => (err ? reject(err) : resolve()));
+  });
+}
+
+/**
+ * The Arduino sketch keeps the belt on for DROPDELAY (6s) after a drop and
+ * cannot read STOP during delay(). Pulse DTR so setup() runs motorsDisable()
+ * immediately instead of dumping extra products.
+ */
+async function pulseReset(port: SerialPortControl): Promise<void> {
+  await setPortLines(port, false, false);
+  await sleep(100);
+  await setPortLines(port, true, true);
+}
+
+async function writeSerial(port: SerialPortControl, command: string): Promise<void> {
+  await new Promise<void>((resolve, reject) => {
+    port.write(command, (err) => {
+      if (err) return reject(err);
+      port.drain((drainErr) => (drainErr ? reject(drainErr) : resolve()));
+    });
+  });
+}
+
+async function reopenPort(port: SerialPortControl): Promise<void> {
+  await new Promise<void>((resolve) => {
+    if (!port.isOpen) return resolve();
+    port.close(() => resolve());
+  });
+  await sleep(300);
+  await new Promise<void>((resolve, reject) => {
+    port.open((err) => (err ? reject(err) : resolve()));
+  });
+}
+
+function waitForWelcome(
+  parser: { on: Function; off: Function },
+  giveUpMs = 8000,
+  afterWelcomeMs = 2000
+): Promise<boolean> {
+  return new Promise((resolve) => {
+    let settled = false;
+    let sawWelcome = false;
+    let afterWelcome: ReturnType<typeof setTimeout> | undefined;
+    let giveUp: ReturnType<typeof setTimeout> | undefined;
+    const finish = (saw: boolean) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(giveUp);
+      clearTimeout(afterWelcome);
+      parser.off("data", onData);
+      resolve(saw);
+    };
+    const onData = (data: string | Buffer) => {
+      const line = normalizeLine(typeof data === "string" ? data : data.toString("utf8"));
+      if (/Welcome/i.test(line) && !afterWelcome) {
+        sawWelcome = true;
+        // Welcome is printed before the sensor chips finish starting.
+        afterWelcome = setTimeout(() => finish(true), afterWelcomeMs);
+      }
+    };
+    giveUp = setTimeout(() => finish(sawWelcome), giveUpMs);
+    parser.on("data", onData);
+  });
 }
 
 /**
@@ -85,35 +168,42 @@ function newVendWatch(): VendWatch {
 async function armBoard(
   port: { set: Function },
   parser: { on: Function; off: Function }
-): Promise<void> {
-  const ready = new Promise<void>((resolve) => {
-    let settled = false;
-    let afterWelcome: ReturnType<typeof setTimeout> | undefined;
-    let giveUp: ReturnType<typeof setTimeout> | undefined;
-    const finish = () => {
-      if (settled) return;
-      settled = true;
-      clearTimeout(giveUp);
-      clearTimeout(afterWelcome);
-      parser.off("data", onData);
-      resolve();
-    };
-    const onData = (data: string | Buffer) => {
-      const line = normalizeLine(typeof data === "string" ? data : data.toString("utf8"));
-      if (/Welcome/i.test(line) && !afterWelcome) {
-        // Welcome is printed before the sensor chips finish starting.
-        // Sending RQ in that window makes the first sensor read look like a drop.
-        afterWelcome = setTimeout(finish, 2000);
-      }
-    };
-    giveUp = setTimeout(finish, 8000);
-    parser.on("data", onData);
-  });
-
+): Promise<boolean> {
+  const ready = waitForWelcome(parser);
   await new Promise<void>((resolve, reject) => {
     port.set({ dtr: true, rts: true }, (err: Error | null) => (err ? reject(err) : resolve()));
   });
-  await ready;
+  return ready;
+}
+
+/** Kill the belt as soon as a product lands, then wait until the board is ready again. */
+async function haltBeltAfterDrop(
+  port: SerialPortControl,
+  parser: { on: Function; off: Function }
+): Promise<void> {
+  console.log("[STM32] Product landed — resetting the board so the belt stops instead of running another 6s");
+  await sleep(BELT_CLEAR_AFTER_DROP_MS);
+  const welcome = waitForWelcome(parser);
+  try {
+    await pulseReset(port);
+  } catch (err) {
+    console.warn("[STM32] DTR reset after drop failed:", err);
+  }
+  const sawWelcome = await welcome;
+  if (!sawWelcome) {
+    console.warn("[STM32] No Welcome after drop reset — reopening the serial port");
+    try {
+      await reopenPort(port);
+      await armBoard(port, parser);
+    } catch (err) {
+      console.warn("[STM32] Reopen after drop reset failed:", err);
+    }
+  }
+  try {
+    await writeSerial(port, "STOP\r\n");
+  } catch (err) {
+    console.warn("[STM32] STOP after drop reset failed:", err);
+  }
 }
 
 /** Slot vend (RQ or a bare motor number). HOME, REOPEN, TRAY, and M are not vends. */
@@ -125,10 +215,10 @@ function isProductVendCommand(commandCode: string): boolean {
 }
 
 /**
- * Machine 5 RQ does not home the tray. It prints "Product drop detected",
- * keeps the belt running so the product can land, then "Stopping motors"
- * and "Turning off motors". The kiosk sends TRAY only after that, which is
- * what brings the tray home.
+ * Machine 5 RQ does not home the tray. It prints "Product drop detected"
+ * then keeps the belt on for DROPDELAY (6s) while delay() blocks STOP.
+ * Treat the drop line as success immediately so the host can reset the
+ * board and stop the belt; TRAY is sent after that to bring the tray home.
  * A bare "Turning off motors" is not a landing — motorsDisable() prints it
  * whenever the coil turns off, including when the product was not detected.
  * TRAY is finished only by the final "200" after the door closes.
@@ -171,7 +261,7 @@ function classifyDispenseLine(
   if (/Product drop detected/i.test(line)) {
     watch.landed = true;
     console.log("[STM32] Product drop detected — treating as a successful vend");
-    return "pending";
+    return "ok";
   }
   if (watch.landed && /Stopping motors|Turning off motors/i.test(line)) {
     return "ok";
@@ -281,6 +371,14 @@ export async function stm32Dispense(
       port.on("error", onError);
     });
 
+    if (result.okLine && isProductVendCommand(code)) {
+      try {
+        await haltBeltAfterDrop(port, parser);
+      } catch (err) {
+        console.warn("[STM32] Belt halt after drop failed:", err);
+      }
+    }
+
     return result;
   } finally {
     await new Promise<void>((resolve) => {
@@ -345,8 +443,6 @@ export async function stm32DispenseMany(
     typeof opts?.delayBeforeFinalizeMs === "number" && Number.isFinite(opts.delayBeforeFinalizeMs) && opts.delayBeforeFinalizeMs > 0
       ? Math.floor(opts.delayBeforeFinalizeMs)
       : 0;
-
-  const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
   const { SerialPort } = await import("serialport");
   const { ReadlineParser } = await import("@serialport/parser-readline");
@@ -432,6 +528,11 @@ export async function stm32DispenseMany(
       results.push({ productCode: code, result: res });
       if (res.errorLine) break;
       if (res.okLine && isProductVendCommand(code)) {
+        try {
+          await haltBeltAfterDrop(port, parser);
+        } catch (err) {
+          console.warn("[STM32] Belt halt after drop failed:", err);
+        }
         console.log(`[STM32] Holding the tray at the slot for ${TRAY_WAIT_AFTER_LAND_MS}ms so the product can land.`);
         await sleep(Math.max(delayBetweenCommandsMs, TRAY_WAIT_AFTER_LAND_MS));
       } else if (delayBetweenCommandsMs > 0) {
