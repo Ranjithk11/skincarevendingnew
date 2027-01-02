@@ -1,9 +1,31 @@
+export type Stm32Firmware = "m4" | "m5";
+
 export type Stm32Config = {
   port: string;
   baudRate: number;
   timeoutMs: number;
   mock: boolean;
+  firmware: Stm32Firmware;
 };
+
+/** Machine 4 V2 mainboard: RQ/TRAY finish on 200. */
+export const STM32_RQ_OK_PATTERN = /^200$/i;
+export const STM32_RQ_ERROR_PATTERN =
+  /^(400|500|501)$|Product not detected|Invalid motor number|Unknown command/i;
+export const STM32_TRAY_OK_PATTERN = /^(?:200|TRAY sequence complete)$/i;
+export const STM32_TRAY_ERROR_PATTERN = /^(400|500|501)$|Unknown command/i;
+export const STM32_REOPEN_OK_PATTERN = /^(?:200|REOPEN complete)$/i;
+export const STM32_REOPEN_ERROR_PATTERN = /^(400|500|501)$|Unknown command/i;
+
+export function getStm32Firmware(): Stm32Firmware {
+  const raw = (getEnv("STM32_FIRMWARE") || "m5").toLowerCase();
+  if (raw === "m4" || raw === "v2" || raw === "machine4") return "m4";
+  return "m5";
+}
+
+export function isM4Firmware(cfg?: Pick<Stm32Config, "firmware">): boolean {
+  return (cfg?.firmware ?? getStm32Firmware()) === "m4";
+}
 
 function getEnv(name: string): string | undefined {
   const v = process.env[name];
@@ -41,13 +63,14 @@ export function getStm32Config(): Stm32Config {
     throw new Error("Invalid env STM32_BAUDRATE");
   }
 
-  // Default to 75 seconds timeout (Arduino SPINCONSTANT is 70s + buffer for other operations)
-  const timeoutMs = timeoutRaw ? Number(timeoutRaw) : 75000;
+  const firmware = getStm32Firmware();
+  // m5 default 75s. m4 RQ can home, move, then spin for 70s, so default 150s.
+  const timeoutMs = timeoutRaw ? Number(timeoutRaw) : firmware === "m4" ? 150000 : 75000;
   if (!Number.isFinite(timeoutMs) || timeoutMs <= 0) {
     throw new Error("Invalid env STM32_TIMEOUT_MS");
   }
 
-  return { port, baudRate, timeoutMs, mock };
+  return { port, baudRate, timeoutMs, mock, firmware };
 }
 
 type DispenseResult = {
@@ -224,12 +247,47 @@ function isProductVendCommand(commandCode: string): boolean {
  * TRAY is finished only by the final "200" after the door closes.
  * HOME, REOPEN, and M use their own success lines.
  */
+function classifyM4Line(
+  line: string,
+  commandCode: string,
+  patterns?: LinePatterns
+): LineVerdict {
+  const code = commandCode.trim().toUpperCase();
+  if (code === "TRAY") {
+    if ((patterns?.okPattern ?? STM32_TRAY_OK_PATTERN).test(line)) return "ok";
+    if ((patterns?.errorPattern ?? STM32_TRAY_ERROR_PATTERN).test(line)) return "error";
+    return "pending";
+  }
+  if (code === "REOPEN") {
+    if ((patterns?.okPattern ?? STM32_REOPEN_OK_PATTERN).test(line)) return "ok";
+    if ((patterns?.errorPattern ?? STM32_REOPEN_ERROR_PATTERN).test(line)) return "error";
+    return "pending";
+  }
+  const isMotorTest = /^M\d/i.test(code);
+  if (isMotorTest) {
+    if (patterns?.errorPattern?.test(line)) return "error";
+    if (patterns?.okPattern) {
+      return patterns.okPattern.test(line) ? "ok" : "pending";
+    }
+    return /Testing (?:single|dual) motors/i.test(line) ? "ok" : "pending";
+  }
+  if (patterns?.errorPattern?.test(line) || STM32_RQ_ERROR_PATTERN.test(line)) {
+    return "error";
+  }
+  return STM32_RQ_OK_PATTERN.test(line) ? "ok" : "pending";
+}
+
 function classifyDispenseLine(
   line: string,
   commandCode: string,
   watch: VendWatch,
-  patterns?: LinePatterns
+  patterns?: LinePatterns,
+  firmware?: Stm32Firmware
 ): LineVerdict {
+  if (isM4Firmware(firmware ? { firmware } : undefined)) {
+    return classifyM4Line(line, commandCode, patterns);
+  }
+
   const code = commandCode.trim().toUpperCase();
   if (code === "TRAY") {
     if (/^200$/.test(line)) return "ok";
@@ -291,7 +349,7 @@ export async function stm32Dispense(
     await new Promise((resolve) => setTimeout(resolve, 500)); // Simulate small delay
     return {
       rawLines: [`[MOCK] Dispensing ${code}`, "[MOCK] Request sequence finished"],
-      okLine: "Request sequence finished",
+      okLine: isM4Firmware(cfg) ? "200" : "Request sequence finished",
     };
   }
 
@@ -309,7 +367,7 @@ export async function stm32Dispense(
     path: cfg.port,
     baudRate: cfg.baudRate,
     autoOpen: false,
-    hupcl: false,
+    ...(isM4Firmware(cfg) ? {} : { hupcl: false }),
   });
 
   const parser = port.pipe(new ReadlineParser({ delimiter: "\n" }));
@@ -320,7 +378,9 @@ export async function stm32Dispense(
     await new Promise<void>((resolve, reject) => {
       port.open((err) => (err ? reject(err) : resolve()));
     });
-    await armBoard(port, parser);
+    if (!isM4Firmware(cfg)) {
+      await armBoard(port, parser);
+    }
 
     await new Promise<void>((resolve, reject) => {
       port.write(command, (err) => {
@@ -345,7 +405,7 @@ export async function stm32Dispense(
         const verdict = classifyDispenseLine(line, code, watch, {
           okPattern: opts?.okPattern,
           errorPattern: opts?.errorPattern,
-        });
+        }, cfg.firmware);
         if (verdict === "ok") {
           cleanup();
           return resolve({ rawLines, okLine: line });
@@ -371,7 +431,7 @@ export async function stm32Dispense(
       port.on("error", onError);
     });
 
-    if (result.okLine && isProductVendCommand(code)) {
+    if (!isM4Firmware(cfg) && result.okLine && isProductVendCommand(code)) {
       try {
         await haltBeltAfterDrop(port, parser);
       } catch (err) {
@@ -451,7 +511,7 @@ export async function stm32DispenseMany(
     path: cfg.port,
     baudRate: cfg.baudRate,
     autoOpen: false,
-    hupcl: false,
+    ...(isM4Firmware(cfg) ? {} : { hupcl: false }),
   });
 
   const parser = port.pipe(new ReadlineParser({ delimiter: "\n" }));
@@ -486,7 +546,7 @@ export async function stm32DispenseMany(
         if (!line) return;
         rawLines.push(line);
 
-        const verdict = classifyDispenseLine(line, code, watch, _patterns);
+        const verdict = classifyDispenseLine(line, code, watch, _patterns, cfg.firmware);
         if (verdict === "ok") {
           cleanup();
           return resolve({ rawLines, okLine: line });
@@ -517,7 +577,9 @@ export async function stm32DispenseMany(
     await new Promise<void>((resolve, reject) => {
       port.open((err) => (err ? reject(err) : resolve()));
     });
-    await armBoard(port, parser);
+    if (!isM4Firmware(cfg)) {
+      await armBoard(port, parser);
+    }
 
     const results: Array<{ productCode: string; result: DispenseResult }> = [];
     for (const code of normalized) {
@@ -527,7 +589,7 @@ export async function stm32DispenseMany(
       console.log(`[STM32] Response for ${code}:`, res.okLine || res.errorLine, "rawLines:", res.rawLines);
       results.push({ productCode: code, result: res });
       if (res.errorLine) break;
-      if (res.okLine && isProductVendCommand(code)) {
+      if (!isM4Firmware(cfg) && res.okLine && isProductVendCommand(code)) {
         try {
           await haltBeltAfterDrop(port, parser);
         } catch (err) {

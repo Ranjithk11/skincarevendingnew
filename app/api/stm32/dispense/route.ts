@@ -1,5 +1,14 @@
 import { NextResponse } from "next/server";
-import { getStm32Config, stm32Dispense, stm32DispenseMany } from "@/utils/stm32";
+import {
+  getStm32Config,
+  isM4Firmware,
+  stm32Dispense,
+  stm32DispenseMany,
+  STM32_RQ_ERROR_PATTERN,
+  STM32_RQ_OK_PATTERN,
+  STM32_TRAY_ERROR_PATTERN,
+  STM32_TRAY_OK_PATTERN,
+} from "@/utils/stm32";
 
 export const runtime = "nodejs";
 
@@ -141,26 +150,56 @@ export async function POST(req: Request) {
     if (normalized.length === 1) {
       const productCode = normalized[0];
       const shouldAutoTray = getEnvBoolean("STM32_AUTO_TRAY_AFTER_SINGLE");
-      sentCommands = shouldAutoTray ? [productCode, "TRAY"] : [productCode];
-      // One serial session: closing the port between RQ and TRAY resets the
-      // board and pulls the tray home before the product has landed.
-      const batch = await stm32DispenseMany(cfg, [productCode], {
-        finalizeCommand: shouldAutoTray ? "TRAY" : undefined,
-        // Tray stays at the slot until the product has had time to land.
-        delayBeforeFinalizeMs: getEnvNumber("STM32_DELAY_BEFORE_FINALIZE_MS") ?? 3000,
-      });
-      for (const { productCode: code, result: res } of batch) {
+      if (isM4Firmware(cfg)) {
+        sentCommands = [productCode];
+        const res = await stm32Dispense(cfg, productCode, {
+          okPattern: STM32_RQ_OK_PATTERN,
+          errorPattern: STM32_RQ_ERROR_PATTERN,
+        });
         results.push({
-          productCode: code,
+          productCode,
           ok: Boolean(res.okLine) && !res.errorLine,
           okLine: res.okLine,
           errorLine: res.errorLine,
           rawLines: res.rawLines,
         });
-      }
-      if (!shouldAutoTray) sentCommands = [productCode];
-      else if (!results.every((r) => r.ok)) {
-        sentCommands = results.map((r) => r.productCode);
+        if (shouldAutoTray && Boolean(res.okLine) && !res.errorLine) {
+          sentCommands = [...sentCommands, "TRAY"];
+          const trayRes = await stm32Dispense(cfg, "TRAY", {
+            commandPrefix: "",
+            okPattern: STM32_TRAY_OK_PATTERN,
+            errorPattern: STM32_TRAY_ERROR_PATTERN,
+          });
+          results.push({
+            productCode: "TRAY",
+            ok: Boolean(trayRes.okLine) && !trayRes.errorLine,
+            okLine: trayRes.okLine,
+            errorLine: trayRes.errorLine,
+            rawLines: trayRes.rawLines,
+          });
+        }
+      } else {
+        sentCommands = shouldAutoTray ? [productCode, "TRAY"] : [productCode];
+        // One serial session: closing the port between RQ and TRAY resets the
+        // board and pulls the tray home before the product has landed.
+        const batch = await stm32DispenseMany(cfg, [productCode], {
+          finalizeCommand: shouldAutoTray ? "TRAY" : undefined,
+          // Tray stays at the slot until the product has had time to land.
+          delayBeforeFinalizeMs: getEnvNumber("STM32_DELAY_BEFORE_FINALIZE_MS") ?? 3000,
+        });
+        for (const { productCode: code, result: res } of batch) {
+          results.push({
+            productCode: code,
+            ok: Boolean(res.okLine) && !res.errorLine,
+            okLine: res.okLine,
+            errorLine: res.errorLine,
+            rawLines: res.rawLines,
+          });
+        }
+        if (!shouldAutoTray) sentCommands = [productCode];
+        else if (!results.every((r) => r.ok)) {
+          sentCommands = results.map((r) => r.productCode);
+        }
       }
     } else {
       const delayBetweenCommandsMs = getEnvNumber("STM32_DELAY_BETWEEN_COMMANDS_MS") ?? 0;
@@ -203,10 +242,15 @@ export async function POST(req: Request) {
 
       console.log("[STM32 Dispense] normalized:", normalized, "cols:", cols, "hasDuplicateColumn:", hasDuplicateColumn, "finalizeMode:", finalizeMode);
 
-      const rqOkPattern = /Turning off motors/i;
-      const rqErrorPattern = /^(500|501)$|No detection|Sensor already/i;
-      const trayOkPattern = /^200$|Closing door|Waiting 5s for pickup/i;
-      const trayErrorPattern = rqErrorPattern;
+      const m4 = isM4Firmware(cfg);
+      const rqOkPattern = m4 ? STM32_RQ_OK_PATTERN : /Turning off motors/i;
+      const rqErrorPattern = m4
+        ? STM32_RQ_ERROR_PATTERN
+        : /^(500|501)$|No detection|Sensor already/i;
+      const trayOkPattern = m4
+        ? STM32_TRAY_OK_PATTERN
+        : /^200$|Closing door|Waiting 5s for pickup/i;
+      const trayErrorPattern = m4 ? STM32_TRAY_ERROR_PATTERN : rqErrorPattern;
 
       const shouldBatchSingleSlot = (() => {
         if (!(trayBatchSize > 0)) return false;
@@ -248,8 +292,8 @@ export async function POST(req: Request) {
 
         const batch = await stm32DispenseMany(cfg, expanded, {
           commandPrefix: "",
-          okPattern: /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
-          errorPattern: /^(500|501)$|No detection|Sensor already/i,
+          okPattern: m4 ? STM32_RQ_OK_PATTERN : /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
+          errorPattern: m4 ? STM32_RQ_ERROR_PATTERN : /^(500|501)$|No detection|Sensor already/i,
           delayBetweenCommandsMs,
         });
 
@@ -306,8 +350,8 @@ export async function POST(req: Request) {
 
         const batch = await stm32DispenseMany(cfg, expanded, {
           commandPrefix: "",
-          okPattern: /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
-          errorPattern: /^(500|501)$|No detection|Sensor already/i,
+          okPattern: m4 ? STM32_RQ_OK_PATTERN : /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
+          errorPattern: m4 ? STM32_RQ_ERROR_PATTERN : /^(500|501)$|No detection|Sensor already/i,
           delayBetweenCommandsMs,
         });
 
@@ -334,8 +378,8 @@ export async function POST(req: Request) {
 
         const batch = await stm32DispenseMany(cfg, expanded, {
           commandPrefix: "",
-          okPattern: /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
-          errorPattern: /^(500|501)$|No detection|Sensor already/i,
+          okPattern: m4 ? STM32_RQ_OK_PATTERN : /Turning off motors|^200$|Closing door|Waiting 5s for pickup/i,
+          errorPattern: m4 ? STM32_RQ_ERROR_PATTERN : /^(500|501)$|No detection|Sensor already/i,
           delayBetweenCommandsMs,
         });
 

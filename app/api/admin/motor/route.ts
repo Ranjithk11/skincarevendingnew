@@ -1,5 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
-import { stm32Dispense, getStm32Config } from "@/utils/stm32";
+import {
+  stm32Dispense,
+  getStm32Config,
+  isM4Firmware,
+  STM32_RQ_ERROR_PATTERN,
+  STM32_RQ_OK_PATTERN,
+  STM32_TRAY_ERROR_PATTERN,
+  STM32_TRAY_OK_PATTERN,
+  STM32_REOPEN_ERROR_PATTERN,
+  STM32_REOPEN_OK_PATTERN,
+} from "@/utils/stm32";
 
 /** Same motor number a customer vend uses (STM32_SLOT_ID_OFFSET, usually -1). */
 function firmwareMotorNumber(slotId: string): string {
@@ -78,8 +88,12 @@ export async function POST(request: NextRequest) {
           const motorId = firmwareMotorNumber(slotId);
           const result = await stm32Dispense(cfg, `M${motorId}`, {
             commandPrefix: "",
-            okPattern: /Motor test complete/i,
-            errorPattern: /Unknown command|command invalid|Endstop error/i,
+            okPattern: isM4Firmware(cfg)
+              ? /Testing (?:single|dual) motors/i
+              : /Motor test complete/i,
+            errorPattern: isM4Firmware(cfg)
+              ? /Invalid motor number|Unknown command|^(400|500|501)$/i
+              : /Unknown command|command invalid|Endstop error/i,
           });
           if (!result.okLine || result.errorLine) {
             return NextResponse.json({
@@ -107,7 +121,10 @@ export async function POST(request: NextRequest) {
       // Send RQ command to STM32 for dispense
       if (action === "dispense") {
         try {
-          const result = await stm32Dispense(cfg, firmwareMotorNumber(slotId));
+          const result = await stm32Dispense(cfg, firmwareMotorNumber(slotId), {
+            okPattern: isM4Firmware(cfg) ? STM32_RQ_OK_PATTERN : undefined,
+            errorPattern: isM4Firmware(cfg) ? STM32_RQ_ERROR_PATTERN : undefined,
+          });
           
           if (result.okLine) {
             try {
@@ -151,32 +168,53 @@ export async function POST(request: NextRequest) {
       });
     }
 
-    // Handle HOME command
-    if (command === "HOME") {
-      // In mock mode or serverless, simulate success
+    // Handle HOME command. Machine 4 V2 has no HOME; TRAY homes and cycles the doors.
+    if (command === "HOME" || command === "TRAY") {
+      const homeCommand = isM4Firmware(cfg) ? "TRAY" : "HOME0";
       if (cfg.mock) {
-        console.log("[STM32 Mock] Simulating HOME command");
+        console.log(`[STM32 Mock] Simulating ${homeCommand} command`);
         return NextResponse.json({
           success: true,
           message: "Home command sent (mock)",
-          response: "Homing initiated",
-          rawLines: ["[MOCK] HOME command", "[MOCK] Homing complete"],
+          response: isM4Firmware(cfg) ? "TRAY sequence complete" : "Homing initiated",
+          rawLines: isM4Firmware(cfg)
+            ? ["[MOCK] TRAY sequence complete", "[MOCK] 200"]
+            : ["[MOCK] HOME command", "[MOCK] Homing complete"],
         });
       }
-      
+
       try {
-        // Firmware expects HOME<axisNumber>. Home tray axis (0) for "Home Machine".
-        // Treat homing prints as success so UI doesn't show false errors.
-        const result = await stm32Dispense(cfg, "HOME0", {
-          commandPrefix: "",
-          okPattern: /Homed axis successfully/i,
-          errorPattern: /Endstop error|Invalid stepper Motor selected|Unknown command/i,
-        });
-        
+        const result = await stm32Dispense(
+          cfg,
+          homeCommand,
+          isM4Firmware(cfg)
+            ? {
+                commandPrefix: "",
+                okPattern: STM32_TRAY_OK_PATTERN,
+                errorPattern: STM32_TRAY_ERROR_PATTERN,
+              }
+            : {
+                commandPrefix: "",
+                okPattern: /Homed axis successfully/i,
+                errorPattern: /Endstop error|Invalid stepper Motor selected|Unknown command/i,
+              }
+        );
+
+        if (isM4Firmware(cfg) && (result.errorLine || !result.okLine)) {
+          return NextResponse.json(
+            {
+              success: false,
+              message: result.errorLine || "Tray sequence did not complete",
+              rawLines: result.rawLines,
+            },
+            { status: 500 }
+          );
+        }
+
         return NextResponse.json({
           success: true,
           message: "Home command sent",
-          response: result.okLine || "Homing initiated",
+          response: result.okLine || (isM4Firmware(cfg) ? "TRAY sequence complete" : "Homing initiated"),
           rawLines: result.rawLines,
         });
       } catch (err) {
@@ -213,8 +251,10 @@ export async function POST(request: NextRequest) {
       try {
         const result = await stm32Dispense(cfg, "REOPEN", {
           commandPrefix: "",
-          okPattern: /REOPEN complete|^200$/i,
-          errorPattern: /Endstop error|Unknown command|command invalid/i,
+          okPattern: isM4Firmware(cfg) ? STM32_REOPEN_OK_PATTERN : /REOPEN complete|^200$/i,
+          errorPattern: isM4Firmware(cfg)
+            ? STM32_REOPEN_ERROR_PATTERN
+            : /Endstop error|Unknown command|command invalid/i,
         });
         
         return NextResponse.json({
