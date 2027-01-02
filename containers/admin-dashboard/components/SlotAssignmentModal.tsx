@@ -18,6 +18,7 @@ import AddIcon from "@mui/icons-material/Add";
 import RemoveIcon from "@mui/icons-material/Remove";
 import Image from "next/image";
 import VirtualKeyboard from "@/components/ui/VirtualKeyboard";
+import { INDUSHEMP_COMBO_SLOT, isIndushempComboId } from "@/lib/indushemp-combos";
 
 interface Product {
   id: string;
@@ -130,6 +131,7 @@ export default function SlotAssignmentModal({
   };
 
   const selectedProduct = products.find((p) => p.id === selectedProductId);
+  const comboProducts = products.filter((p) => isIndushempComboId(p.id));
 
   useEffect(() => {
     if (open) {
@@ -535,6 +537,61 @@ export default function SlotAssignmentModal({
               </Box> */}
             </Box>
           )}
+
+          {/* Indushemp combo assignment */}
+          {comboProducts.length > 0 ? (
+            <Box sx={{ mb: 3 }}>
+              <Typography
+                sx={{
+                  fontSize: 24,
+                  fontWeight: 500,
+                  fontFamily: "Roboto, sans-serif",
+                  color: "#000",
+                  mb: 0.5,
+                }}
+              >
+                Assign Hemp Combo
+              </Typography>
+              <Typography sx={{ fontSize: 16, color: "#666", mb: 1.5 }}>
+                Load one combo pack type in this slot
+                {slotNumber === INDUSHEMP_COMBO_SLOT ? " (slot 13)" : ""}. Then pick that same combo below.
+              </Typography>
+              <Box sx={{ display: "flex", flexDirection: "column", gap: 1 }}>
+                {comboProducts.map((combo) => {
+                  const selected = selectedProductId === combo.id;
+                  return (
+                    <Button
+                      key={combo.id}
+                      variant={selected ? "contained" : "outlined"}
+                      onClick={() => {
+                        setSelectedProductId(combo.id);
+                        setIsProductMenuOpen(false);
+                        setIsKeyboardOpen(false);
+                      }}
+                      sx={{
+                        justifyContent: "flex-start",
+                        textAlign: "left",
+                        textTransform: "none",
+                        fontSize: 16,
+                        fontWeight: 600,
+                        py: 1.25,
+                        px: 1.5,
+                        borderColor: selected ? "#2F5D46" : "#d1d5db",
+                        bgcolor: selected ? "#2F5D46" : "#fff",
+                        color: selected ? "#fff" : "#111",
+                        "&:hover": {
+                          borderColor: "#2F5D46",
+                          bgcolor: selected ? "#244A38" : "#f3f7f1",
+                        },
+                      }}
+                    >
+                      {combo.name} · {combo.price}
+                    </Button>
+                  );
+                })}
+              </Box>
+            </Box>
+          ) : null}
 
           {/* Select Product */}
           <Box sx={{ mb: 3 }}>

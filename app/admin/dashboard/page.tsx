@@ -22,6 +22,11 @@ import {
   getSlotRetailPriceForProduct,
   readDiscountPercent,
 } from "@/lib/product-slot-utils";
+import {
+  INDUSHEMP_COMBOS,
+  searchIndushempCombos,
+  toAdminModalCombo,
+} from "@/lib/indushemp-combos";
 
 export default function AdminDashboardPage() {
   const router = useRouter();
@@ -178,7 +183,15 @@ export default function AdminDashboardPage() {
         if (!res.ok) throw new Error(`Search failed: ${res.status}`);
         const json = await res.json();
         const results = Array.isArray(json) ? json : json?.data?.[0]?.products || [];
-        if (!cancelled) setModalSearchResults(results);
+        const comboHits = searchIndushempCombos(query).map((comboItem) => ({
+          id: comboItem.id,
+          name: `Combo ${comboItem.serial}: ${comboItem.name}`,
+          category: comboItem.category,
+          retail_price: comboItem.retailPrice,
+          retailPrice: comboItem.retailPrice,
+          image_url: comboItem.image_url,
+        }));
+        if (!cancelled) setModalSearchResults([...comboHits, ...results]);
       } catch (err) {
         console.error("[Admin] Modal product search error:", err);
         if (!cancelled) setModalSearchResults([]);
@@ -578,6 +591,21 @@ export default function AdminDashboardPage() {
   let currentProduct = currentSlotData?.product_id 
     ? productsData?.find((p: Product) => p.id.toString() === currentSlotData.product_id?.toString())
     : null;
+
+  if (!currentProduct && currentSlotData?.product_id) {
+    const comboMatch = INDUSHEMP_COMBOS.find((comboItem) => comboItem.id === String(currentSlotData.product_id));
+    if (comboMatch) {
+      currentProduct = {
+        id: comboMatch.id,
+        name: `Combo ${comboMatch.serial}: ${comboMatch.name}`,
+        category: comboMatch.category,
+        retail_price: currentSlotData.retail_price ?? comboMatch.retailPrice,
+        image_url: currentSlotData.image_url || comboMatch.image_url,
+        quantity: currentSlotData.quantity || 0,
+        in_stock: true,
+      };
+    }
+  }
   
   // If product not found in list but slot has product info, create a product object from slot data
   if (!currentProduct && currentSlotData?.product_id && currentSlotData?.product_name) {
@@ -694,9 +722,16 @@ export default function AdminDashboardPage() {
     })
     .filter(Boolean) as any[];
 
-  // Merge all products - search results first, then browse, admin, slot products
+  // Merge all products - combos first, then search, browse, admin, slot products
   const allProductIds = new Set<string>();
   const modalProducts: typeof apiProducts = [];
+
+  INDUSHEMP_COMBOS.map(toAdminModalCombo).forEach((p) => {
+    if (!allProductIds.has(p.id)) {
+      allProductIds.add(p.id);
+      modalProducts.push(p);
+    }
+  });
 
   // Add backend search results first so a searched product is always present
   searchModalProducts.forEach((p: any) => {

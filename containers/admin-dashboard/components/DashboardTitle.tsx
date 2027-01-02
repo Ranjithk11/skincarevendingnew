@@ -2,7 +2,7 @@
 
 import { Box, Typography } from "@mui/material";
 import DoorFrontOutlinedIcon from "@mui/icons-material/DoorFrontOutlined";
-import LuggageOutlinedIcon from "@mui/icons-material/LuggageOutlined";
+import SpaOutlinedIcon from "@mui/icons-material/SpaOutlined";
 import ReportProblemOutlinedIcon from "@mui/icons-material/ReportProblemOutlined";
 import StorefrontOutlinedIcon from "@mui/icons-material/StorefrontOutlined";
 import OndemandVideoOutlinedIcon from "@mui/icons-material/OndemandVideoOutlined";
@@ -209,8 +209,8 @@ export default function DashboardTitle({
           onClick={onSettingsClick}
         />
         <ActionButton
-          icon={<LuggageOutlinedIcon sx={{ fontSize: 40, color: "#323232" }} />}
-          label="Travel Kits"
+          icon={<SpaOutlinedIcon sx={{ fontSize: 40, color: "#323232" }} />}
+          label="Indushemp"
           onClick={onTravelKitsClick}
         />
         <ActionButton

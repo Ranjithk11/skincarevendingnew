@@ -34,9 +34,9 @@ export default function TravelKitsBanner({ onView }: Props) {
           width: "100%",
           m: 0,
           p: 0,
-          border: "1px solid #C7D2FE",
+          border: "1px solid #C5D5C8",
           borderRadius: RADIUS_MD,
-          background: "linear-gradient(135deg, #EEF2FF 0%, #F5F3FF 100%)",
+          background: "linear-gradient(135deg, #F3F7F1 0%, #EAF3EA 100%)",
           display: "flex",
           alignItems: "center",
           gap: "10px",
@@ -49,7 +49,7 @@ export default function TravelKitsBanner({ onView }: Props) {
           position: "relative",
           overflow: "hidden",
           transition: `transform 0.18s ${PREMIUM_EASE}, box-shadow 0.18s ${PREMIUM_EASE}`,
-          boxShadow: "0 2px 8px rgba(99, 102, 241, 0.08)",
+          boxShadow: "0 2px 8px rgba(47, 93, 70, 0.08)",
           "&::after": {
             content: '""',
             position: "absolute",
@@ -73,12 +73,12 @@ export default function TravelKitsBanner({ onView }: Props) {
             alignItems: "center",
             justifyContent: "center",
             flexShrink: 0,
-            border: "1px solid #C7D2FE",
+            border: "1px solid #C5D5C8",
             animation: `${gentleFloat} 2.8s ease-in-out infinite`,
             zIndex: 1,
           }}
         >
-          <Icon icon="mdi:bag-suitcase-outline" width={20} color="#6366F1" />
+          <Icon icon="mdi:leaf" width={20} color="#2F5D46" />
         </Box>
 
         <Box sx={{ flex: 1, minWidth: 0, zIndex: 1 }}>
@@ -86,11 +86,11 @@ export default function TravelKitsBanner({ onView }: Props) {
             sx={{
               fontSize: 13,
               fontWeight: 700,
-              color: "#3730A3",
+              color: "#244A38",
               lineHeight: 1.25,
             }}
           >
-            Need a travel kit?
+            Indushemp combinations
           </Typography>
           <Typography
             sx={{
@@ -103,7 +103,7 @@ export default function TravelKitsBanner({ onView }: Props) {
               textOverflow: "ellipsis",
             }}
           >
-            Compact skincare kits for your next journey
+            Packed pair vends as one product · 2 × 5g · ₹399
           </Typography>
         </Box>
 
@@ -112,7 +112,7 @@ export default function TravelKitsBanner({ onView }: Props) {
             flexShrink: 0,
             fontSize: 12,
             fontWeight: 800,
-            color: "#4F46E5",
+            color: "#2F5D46",
             display: "inline-flex",
             alignItems: "center",
             gap: "2px",
@@ -120,7 +120,7 @@ export default function TravelKitsBanner({ onView }: Props) {
             zIndex: 1,
           }}
         >
-          View Travel Kits
+          View 7 combos
           <Box
             component="span"
             sx={{
@@ -128,7 +128,7 @@ export default function TravelKitsBanner({ onView }: Props) {
               animation: `${arrowNudge} 1.6s ease-in-out infinite`,
             }}
           >
-            <Icon icon="mdi:arrow-right" width={14} color="#4F46E5" />
+            <Icon icon="mdi:arrow-right" width={14} color="#2F5D46" />
           </Box>
         </Typography>
       </Box>

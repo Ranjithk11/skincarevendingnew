@@ -224,7 +224,9 @@ export default function ScanToPaySection({ products, total }: Props) {
         quantity: 1,
         slotId: item.slotId,
         category: item.category,
-        isTravelKit: Boolean(item.isTravelKit) || item.category === "Travel Kit",
+        isTravelKit:
+          Boolean(item.isTravelKit) ||
+          item.category === "Travel Kit",
       }));
       const amount = totalRef.current;
       const { machineId, machineName, machineLocation } = machineRef.current;

@@ -1296,17 +1296,21 @@ export function pickRecommendedProducts(
   );
 }
 
-export function kitToReportProduct(kit: TravelKit): ReportProduct {
+export function kitToReportProduct(
+  kit: TravelKit,
+  slot?: { slotId: number; quantity: number } | null
+): ReportProduct {
   return {
     id: kit.id,
-    name: `${kit.title} Kit`,
+    name: kit.fullName || kit.title,
     imageUrl: kit.imageUrl,
     retailPrice: kit.price,
     payablePrice: kit.price,
     discountValue: 0,
-    slotNumbers: [],
-    volumeLabel: "Kit",
-    category: "Travel Kit",
-    isTravelKit: true,
+    slotId: slot?.slotId,
+    slotNumbers: slot?.slotId ? [slot.slotId] : [],
+    volumeLabel: kit.volumeLabel || "2 × 5g",
+    category: "Indushemp Combo",
+    isTravelKit: false,
   };
 }

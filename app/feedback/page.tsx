@@ -46,6 +46,10 @@ import {
 import PostDispenseCrossSell from "@/components/kiosk/PostDispenseCrossSell";
 import DispenseSupportChat from "@/components/kiosk/DispenseSupportChat";
 import { clearKioskJourney, getJourney, toJourneyWebhook } from "@/lib/kiosk-journey";
+import {
+  findAssignedComboSlot,
+  isIndushempComboId,
+} from "@/lib/indushemp-combos";
 
 /** STM32 / network hang: fail with dispense_error instead of staying silent. */
 const DISPENSE_TIMEOUT_HARD_CAP_MS = 15 * 60_000; // 15 min absolute max
@@ -115,9 +119,13 @@ async function enrichCheckoutPayment(summary: any): Promise<any> {
 
 function isTravelKitItem(item: any): boolean {
   if (!item || typeof item !== "object") return false;
+  const id = String(item.id || "");
+  // Wrapped hemp combos are one packed product and vend from the assigned slot.
+  if (id.startsWith("indushemp-") || String(item.category || "") === "Indushemp Combo") {
+    return false;
+  }
   if (item.isTravelKit === true) return true;
   if (String(item.category || "") === "Travel Kit") return true;
-  const id = String(item.id || "");
   return (
     id === "travel-ready" ||
     id === "hydration" ||
@@ -603,6 +611,7 @@ export default function FeedbackPage() {
         const productCodes: string[] = [];
 
         // Travel kits are prepared/handed over by an agent — never send to STM32.
+        // Wrapped hemp combos are one packed product and vend once from the assigned slot.
         for (const item of vendableItems) {
           const quantity = Number(item?.quantity) > 0 ? Number(item.quantity) : 1;
           
@@ -611,6 +620,20 @@ export default function FeedbackPage() {
           if (item?.slotId && quantity === 1) {
             productCodes.push(String(item.slotId));
             continue;
+          }
+
+          if (isIndushempComboId(item?.id)) {
+            const slotsRes = await fetch("/api/admin/slots", {
+              cache: "no-store",
+              signal: controller.signal,
+            });
+            const slotsMap = slotsRes.ok ? await slotsRes.json() : {};
+            const assigned = findAssignedComboSlot(slotsMap, String(item.id));
+            if (assigned) {
+              const take = Math.min(quantity, Math.floor(assigned.quantity));
+              for (let i = 0; i < take; i++) productCodes.push(String(assigned.slotId));
+              continue;
+            }
           }
           
           // For quantity > 1 or no slotId, fetch slots from API to distribute across multiple slots
@@ -1108,7 +1131,7 @@ export default function FeedbackPage() {
                   {hasVendableProducts
                     ? "Dispensing your products..."
                     : hasTravelKits
-                      ? "Confirming your travel kit order..."
+                      ? "Confirming your order..."
                       : "Processing your order..."}
                 </Typography>
               </Box>
@@ -1126,7 +1149,7 @@ export default function FeedbackPage() {
                   machineName={mergedMachine.machineName || "Vending Machine"}
                 />
                 {hasVendableProducts && pickupTimer > 0 && (
-                  <Box sx={{ bgcolor: "#fef3c7", borderRadius: 2, border: "2px solid #f59e0b", textAlign: "center", p: 2, mb: hasTravelKits ? 2 : 0 }}>
+                  <Box sx={{ bgcolor: "#fef3c7", borderRadius: 2, border: "2px solid #f59e0b", textAlign: "center", p: 2, mb: 0 }}>
                     <Typography sx={{ fontSize: 24, fontWeight: 700, color: "#92400e" }}>
                       Pickup your product
                     </Typography>
@@ -1145,13 +1168,13 @@ export default function FeedbackPage() {
                     }}
                   >
                     <Box sx={{ display: "flex", alignItems: "center", justifyContent: "center", gap: 1, mb: 1 }}>
-                      <Icon icon="mdi:bag-suitcase-outline" width={32} color="#2F5D46" />
+                      <Icon icon="mdi:leaf" width={32} color="#2F5D46" />
                       <Typography sx={{ fontSize: 26, fontWeight: 800, color: "#2F5D46" }}>
-                        Travel kit handover
+                        Indushemp combo handover
                       </Typography>
                     </Box>
                     <Typography sx={{ fontSize: 24, color: "#14532d", lineHeight: 1.45, mb: 1.5 }}>
-                      Our agent is preparing your travel kit and will hand it over to you shortly.
+                      Our agent is preparing your Indushemp combination and will hand it over to you shortly.
                     </Typography>
                     <Box sx={{ display: "flex", flexDirection: "column", gap: 0.75 }}>
                       {kitItems.map((kit: any) => (
@@ -1159,7 +1182,7 @@ export default function FeedbackPage() {
                           key={String(kit?.id || kit?.name)}
                           sx={{ fontSize: 22, fontWeight: 600, color: "#166534" }}
                         >
-                          {kit?.name || "Travel Kit"}
+                          {kit?.name || "Indushemp Combo"}
                           {kit?.payablePrice != null ? ` · ₹${kit.payablePrice}` : ""}
                         </Typography>
                       ))}

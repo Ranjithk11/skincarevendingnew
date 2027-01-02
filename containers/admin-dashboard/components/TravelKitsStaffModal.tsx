@@ -12,7 +12,7 @@ import {
   FormControlLabel,
 } from "@mui/material";
 import CloseIcon from "@mui/icons-material/Close";
-import LuggageOutlinedIcon from "@mui/icons-material/LuggageOutlined";
+import SpaOutlinedIcon from "@mui/icons-material/SpaOutlined";
 
 interface TravelKitsStaffModalProps {
   open: boolean;
@@ -110,9 +110,9 @@ export default function TravelKitsStaffModal({
           }}
         >
           <Box sx={{ display: "flex", alignItems: "center", gap: 1.5 }}>
-            <LuggageOutlinedIcon sx={{ fontSize: 28, color: "#2F5D46" }} />
+            <SpaOutlinedIcon sx={{ fontSize: 28, color: "#2F5D46" }} />
             <Typography sx={{ fontSize: 28, fontWeight: 600, color: "#333" }}>
-              Travel Kits
+              Indushemp Combos
             </Typography>
           </Box>
           <IconButton onClick={onClose} size="small">
@@ -128,8 +128,8 @@ export default function TravelKitsStaffModal({
           ) : (
             <>
               <Typography sx={{ fontSize: 16, color: "#6B7280", mb: 2, lineHeight: 1.45 }}>
-                When staff is not available for handoff, turn this off to hide
-                travel kits on the kiosk report (24 hours).
+                Combos now vend from the assigned machine slot. This toggle is
+                unused for machine dispense.
               </Typography>
 
               <FormControlLabel
@@ -142,7 +142,7 @@ export default function TravelKitsStaffModal({
                 }
                 label={
                   <Typography sx={{ fontSize: 20, fontWeight: 600, color: "#111" }}>
-                    {staffAvailable ? "Staff available — kits visible" : "Staff away — kits hidden"}
+                    {staffAvailable ? "Staff available — combos visible" : "Staff away — combos hidden"}
                   </Typography>
                 }
                 sx={{ mb: 2, ml: 0 }}

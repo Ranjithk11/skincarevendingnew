@@ -9,7 +9,7 @@ export type ReportProduct = {
   slotNumbers: number[];
   volumeLabel: string;
   category: string;
-  /** Travel kits are paid on kiosk but handed over manually by an agent. */
+  /** Legacy travel kits paid on kiosk and handed over by an agent. Combos vend from a slot. */
   isTravelKit?: boolean;
 };
 
@@ -46,9 +46,24 @@ export type HealthRating = {
   pillBg: string;
 };
 
+export type TravelKitFlavor = {
+  name: string;
+  catalogName: string;
+  color: string;
+  capColor: string;
+  imageUrl: string;
+  productId: string;
+  unitPrice: number;
+  weight: string;
+  description: string;
+  productUse: string;
+};
+
 export type TravelKit = {
   id: string;
   title: string;
+  /** Checkout / handover name (spreadsheet product title). */
+  fullName: string;
   price: number;
   priceRange: string;
   headerBg: string;
@@ -56,4 +71,7 @@ export type TravelKit = {
   /** Optional legacy icon id; prefer imageUrl for kit cards. */
   icon?: string;
   imageUrl: string;
+  flavorA: TravelKitFlavor;
+  flavorB: TravelKitFlavor;
+  volumeLabel: string;
 };

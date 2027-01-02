@@ -23,16 +23,18 @@ import {
   extractProfessionalSummary,
   extractSkinType,
   getReportSource,
-  isTravelKitPurchaseAvailable,
   mapConcerns,
   mapMediapipeConcerns,
   kitToReportProduct,
   pickRandomMachineProducts,
   pickRecommendedProducts,
   pickSkinRoutines,
-  refreshTravelKitsStaffAvailable,
 } from "./utils";
 import { TRAVEL_KITS } from "./constants";
+import {
+  mapAssignedComboSlots,
+  type AssignedComboSlot,
+} from "@/lib/indushemp-combos";
 import type { ReportProduct, SkinRoutine } from "./types";
 import {
   loadMediapipePreview,
@@ -58,6 +60,7 @@ export default function KioskReportPage() {
   const [selectedKitIds, setSelectedKitIds] = useState<string[]>([]);
   const [showTravelKits, setShowTravelKits] = useState(false);
   const [products, setProducts] = useState<ReportProduct[]>([]);
+  const [comboSlots, setComboSlots] = useState<Record<string, AssignedComboSlot>>({});
   const [routines, setRoutines] = useState<SkinRoutine[]>([]);
   const [productsReady, setProductsReady] = useState(false);
   const [wipeProducts, setWipeProducts] = useState<ReportProduct[]>([]);
@@ -147,6 +150,12 @@ export default function KioskReportPage() {
             fetchCatalogProducts(),
           ]);
           const slotsData = slotsRes.ok ? await slotsRes.json() : {};
+          setComboSlots(
+            mapAssignedComboSlots(
+              slotsData,
+              TRAVEL_KITS.map((kit) => kit.id)
+            )
+          );
           const seed = [
             mediapipeScan?.analyzedAt || "",
             session?.user?.id || "",
@@ -187,6 +196,12 @@ export default function KioskReportPage() {
           fetchCatalogProducts(),
         ]);
         const slotsData = slotsRes.ok ? await slotsRes.json() : {};
+        setComboSlots(
+          mapAssignedComboSlots(
+            slotsData,
+            TRAVEL_KITS.map((kit) => kit.id)
+          )
+        );
         const picked = pickRecommendedProducts(
           data ? getReportSource(data) : null,
           catalog,
@@ -217,6 +232,7 @@ export default function KioskReportPage() {
           setProducts([]);
           setRoutines([]);
           setWipeProducts([]);
+          setComboSlots({});
         }
       } finally {
         if (!cancelled) setProductsReady(true);
@@ -305,12 +321,10 @@ export default function KioskReportPage() {
   }, [products, wipeProducts, selectedIds]);
   const selectedKits = useMemo(
     () =>
-      isTravelKitPurchaseAvailable()
-        ? TRAVEL_KITS.filter((kit) => selectedKitIds.includes(kit.id)).map(
-            kitToReportProduct
-          )
-        : [],
-    [selectedKitIds]
+      TRAVEL_KITS.filter(
+        (kit) => selectedKitIds.includes(kit.id) && comboSlots[kit.id]
+      ).map((kit) => kitToReportProduct(kit, comboSlots[kit.id])),
+    [selectedKitIds, comboSlots]
   );
   const checkoutItems = useMemo(
     () => [...selectedProducts, ...selectedKits],
@@ -321,20 +335,13 @@ export default function KioskReportPage() {
     [checkoutItems]
   );
 
-  // Drop kit selections when outside staff hours or staff toggle is off.
+  // Drop combo selections when the packed pair is no longer loaded in a slot.
   useEffect(() => {
-    const clearIfClosed = async () => {
-      await refreshTravelKitsStaffAvailable();
-      if (!isTravelKitPurchaseAvailable()) {
-        setSelectedKitIds((prev) => (prev.length ? [] : prev));
-      }
-    };
-    void clearIfClosed();
-    const id = window.setInterval(() => {
-      void clearIfClosed();
-    }, 60_000);
-    return () => window.clearInterval(id);
-  }, []);
+    setSelectedKitIds((prev) => {
+      const next = prev.filter((id) => Boolean(comboSlots[id]));
+      return next.length === prev.length ? prev : next;
+    });
+  }, [comboSlots]);
 
   const handleToggle = (id: string) => {
     setSelectedIds((prev) =>
@@ -363,7 +370,7 @@ export default function KioskReportPage() {
   };
 
   const handleKitToggle = (id: string) => {
-    if (!isTravelKitPurchaseAvailable()) return;
+    if (!comboSlots[id]) return;
     setSelectedKitIds((prev) =>
       prev.includes(id) ? prev.filter((item) => item !== id) : [...prev, id]
     );
@@ -430,6 +437,7 @@ export default function KioskReportPage() {
           {showTravelKits ? (
             <TravelKitsSection
               selectedIds={selectedKitIds}
+              comboSlots={comboSlots}
               onToggle={handleKitToggle}
               onBack={() => setShowTravelKits(false)}
             />
