@@ -161,15 +161,16 @@ export default function KioskReportPage() {
             session?.user?.id || "",
             mediapipeScan?.concerns?.map((c) => c.code).join("-") || "",
           ].join("|");
-          const picked = pickRandomMachineProducts(
-            catalog,
-            slotsData,
-            seed || String(Date.now())
-          );
           const concernLabels = [
             ...(mediapipeConcerns.map((c) => c.label) || []),
             ...(mediapipeScan?.concerns?.map((c) => c.name || c.code) || []),
           ].filter(Boolean) as string[];
+          const picked = pickRandomMachineProducts(
+            catalog,
+            slotsData,
+            seed || String(Date.now()),
+            concernLabels
+          );
           const nextRoutines = pickSkinRoutines(
             catalog,
             slotsData,
@@ -202,12 +203,13 @@ export default function KioskReportPage() {
             TRAVEL_KITS.map((kit) => kit.id)
           )
         );
+        const concernLabels = mapConcerns(reportSource || data).map((c) => c.label);
         const picked = pickRecommendedProducts(
           data ? getReportSource(data) : null,
           catalog,
-          slotsData
+          slotsData,
+          concernLabels
         );
-        const concernLabels = mapConcerns(reportSource || data).map((c) => c.label);
         const nextRoutines = pickSkinRoutines(
           catalog,
           slotsData,

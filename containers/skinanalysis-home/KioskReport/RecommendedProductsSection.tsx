@@ -1,11 +1,11 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Box, Checkbox, Typography } from "@mui/material";
 import { Icon } from "@iconify/react";
 import { useRouter } from "next/navigation";
 import {
-  CARD_GAP,
+  TRAVEL_GRID_GAP,
   HEADING_SIZE,
   HEADING_WEIGHT,
   PAGE_PADDING_X,
@@ -44,6 +44,40 @@ export default function RecommendedProductsSection({
   const router = useRouter();
   const { data: session } = useSession();
   const [infoProduct, setInfoProduct] = useState<ReportProduct | null>(null);
+  const scrollerRef = useRef<HTMLDivElement | null>(null);
+  const [activeIndex, setActiveIndex] = useState(0);
+  const [atStart, setAtStart] = useState(true);
+  const [atEnd, setAtEnd] = useState(false);
+
+  const syncScrollState = useCallback(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const card = el.querySelector("[data-recommended-card]") as HTMLElement | null;
+    const step = (card?.offsetWidth || 1) + TRAVEL_GRID_GAP;
+    const index = Math.max(
+      0,
+      Math.min(Math.max(products.length - 1, 0), Math.round(el.scrollLeft / step))
+    );
+    setActiveIndex(index);
+    setAtStart(el.scrollLeft <= 8);
+    setAtEnd(el.scrollLeft + el.clientWidth >= el.scrollWidth - 8);
+  }, [products.length]);
+
+  useEffect(() => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    syncScrollState();
+    el.addEventListener("scroll", syncScrollState, { passive: true });
+    return () => el.removeEventListener("scroll", syncScrollState);
+  }, [syncScrollState, products.length]);
+
+  const scrollToIndex = (index: number) => {
+    const el = scrollerRef.current;
+    if (!el) return;
+    const card = el.querySelector("[data-recommended-card]") as HTMLElement | null;
+    const step = (card?.offsetWidth || 1) + TRAVEL_GRID_GAP;
+    el.scrollTo({ left: Math.max(0, index) * step, behavior: "smooth" });
+  };
 
   const handleBrowse = () => {
     const userId = (session?.user?.id as string) || null;
@@ -156,27 +190,94 @@ export default function RecommendedProductsSection({
           </Typography>
         </Box>
 
-        <Box
-          sx={{
-            display: "grid",
-            gridTemplateColumns: `repeat(${Math.min(Math.max(products.length, 1), 4)}, 1fr)`,
-            gap: `${CARD_GAP}px`,
-          }}
-        >
-          {products.length === 0 ? (
-            <Typography
-              sx={{
-                fontSize: SMALL_SIZE,
-                color: REPORT_MUTED,
-                py: 1,
-                textAlign: "center",
-                gridColumn: "1 / -1",
-              }}
-            >
-              No in-stock products found for this routine.
-            </Typography>
-          ) : (
-            products.map((product, index) => {
+        {products.length === 0 ? (
+          <Typography
+            sx={{
+              fontSize: SMALL_SIZE,
+              color: REPORT_MUTED,
+              py: 1,
+              textAlign: "center",
+            }}
+          >
+            No in-stock products found for this routine.
+          </Typography>
+        ) : (
+        <Box sx={{ position: "relative", px: products.length > 2 ? "22px" : 0 }}>
+          {products.length > 2 ? (
+            <>
+              <Box
+                component="button"
+                type="button"
+                aria-label="Previous recommended products"
+                disabled={atStart}
+                onClick={() => scrollToIndex(activeIndex - 1)}
+                sx={{
+                  position: "absolute",
+                  left: -4,
+                  top: "42%",
+                  transform: "translateY(-50%)",
+                  zIndex: 3,
+                  width: 28,
+                  height: 28,
+                  borderRadius: "50%",
+                  border: `1px solid ${REPORT_BORDER}`,
+                  bgcolor: "#fff",
+                  p: 0,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: atStart ? "default" : "pointer",
+                  opacity: atStart ? 0.35 : 1,
+                  boxShadow: "0 2px 8px rgba(47,93,70,0.12)",
+                }}
+              >
+                <Icon icon="mdi:chevron-left" width={20} color={REPORT_GREEN} />
+              </Box>
+              <Box
+                component="button"
+                type="button"
+                aria-label="Next recommended products"
+                disabled={atEnd}
+                onClick={() => scrollToIndex(activeIndex + 1)}
+                sx={{
+                  position: "absolute",
+                  right: -4,
+                  top: "42%",
+                  transform: "translateY(-50%)",
+                  zIndex: 3,
+                  width: 28,
+                  height: 28,
+                  borderRadius: "50%",
+                  border: `1px solid ${REPORT_BORDER}`,
+                  bgcolor: "#fff",
+                  p: 0,
+                  display: "inline-flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  cursor: atEnd ? "default" : "pointer",
+                  opacity: atEnd ? 0.35 : 1,
+                  boxShadow: "0 2px 8px rgba(47,93,70,0.12)",
+                }}
+              >
+                <Icon icon="mdi:chevron-right" width={20} color={REPORT_GREEN} />
+              </Box>
+            </>
+          ) : null}
+          <Box
+            ref={scrollerRef}
+            sx={{
+              display: "flex",
+              gap: `${TRAVEL_GRID_GAP}px`,
+              overflowX: "auto",
+              scrollSnapType: "x mandatory",
+              scrollBehavior: "smooth",
+              WebkitOverflowScrolling: "touch",
+              pb: "4px",
+              "&::-webkit-scrollbar": { display: "none" },
+              scrollbarWidth: "none",
+            }}
+          >
+            {products.map((product, index) => {
               const checked = selectedIds.includes(product.id);
               const badge = formatSlotBadge(product.slotNumbers);
               const volume = product.volumeLabel || "";
@@ -187,6 +288,14 @@ export default function RecommendedProductsSection({
               return (
                 <Box
                   key={product.id}
+                  data-recommended-card
+                  sx={{
+                    flex: products.length > 2 ? "0 0 46%" : "1 1 0",
+                    minWidth: 0,
+                    scrollSnapAlign: "start",
+                  }}
+                >
+                <Box
                   onClick={() => onToggle(product.id)}
                   sx={{
                     position: "relative",
@@ -429,10 +538,12 @@ export default function RecommendedProductsSection({
                     </Box>
                   </Box>
                 </Box>
+                </Box>
               );
-            })
-          )}
+            })}
+          </Box>
         </Box>
+        )}
       </Box>
     </Box>
 

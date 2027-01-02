@@ -18,6 +18,7 @@ import {
   TRAVEL_KIT_AVAILABLE_FROM_HOUR_IST,
   TRAVEL_KIT_AVAILABLE_UNTIL_HOUR_IST,
 } from "./constants";
+import { isIndushempComboId } from "@/lib/indushemp-combos";
 import type { ChipTone, ConcernItem, HealthRating, ReportProduct, SkinRoutine, SkinTypeId, TravelKit } from "./types";
 
 const normalizeText = (value: unknown) =>
@@ -598,166 +599,386 @@ function isDrReddysProduct(product: any): boolean {
   const brandId = String(getProductBrandId(product) || "");
   if (brandId === DR_REDDYS_BRAND_ID || brandId.endsWith("78001084")) return true;
   const brandName = normalizeText(getProductBrandName(product)).replace(/'/g, "");
-  if (brandName.includes("dr reddy") || brandName.includes("drreddy")) return true;
+  if (
+    brandName.includes("dr reddy") ||
+    brandName.includes("drreddy") ||
+    brandName.includes("venusia")
+  ) {
+    return true;
+  }
   const name = normalizeText(product?.name).replace(/'/g, "");
-  return name.includes("dr reddy") || name.includes("drreddy");
-}
-
-function listInStockDrReddys(
-  machineProducts: any[],
-  slotsMap: ReturnType<typeof buildSlotsMap>,
-  slotsData: unknown
-): ReportProduct[] {
-  const seen = new Set<string>();
-  const stock: ReportProduct[] = [];
-  for (const product of machineProducts) {
-    if (!isDrReddysProduct(product) || isBabyProduct(product)) continue;
-    const mapped = toReportProduct(product, slotsMap, slotsData);
-    if (!mapped || seen.has(mapped.id)) continue;
-    seen.add(mapped.id);
-    stock.push(mapped);
-  }
-  return stock;
-}
-
-function chooseDrReddysProduct(
-  stock: ReportProduct[],
-  picked: ReportProduct[],
-  preferred: ReportProduct | null,
-  seed?: string
-): ReportProduct {
-  if (preferred && stock.some((product) => product.id === preferred.id)) {
-    return preferred;
-  }
-  const usedCategories = new Set(
-    picked.map((product) => normalizeText(product.category)).filter(Boolean)
+  return (
+    name.includes("dr reddy") ||
+    name.includes("drreddy") ||
+    name.includes("venusia")
   );
-  const unusedCategory = stock.filter((product) => {
-    const category = normalizeText(product.category);
-    return !category || !usedCategories.has(category);
-  });
-  const pool = unusedCategory.length ? unusedCategory : stock;
-  if (!seed || pool.length === 1) return pool[0];
-  const rand = mulberry32(hashSeed(`dr-reddys|${seed}`));
-  return pool[Math.floor(rand() * pool.length)];
 }
 
-/** Exactly one of the three cards is an in-stock Dr Reddy's product when the machine has one. */
-function ensureOneDrReddysProduct(
-  picked: ReportProduct[],
-  machineProducts: any[],
-  slotsMap: ReturnType<typeof buildSlotsMap>,
-  slotsData: unknown,
-  preferred: ReportProduct | null = null,
-  seed?: string
-): ReportProduct[] {
-  const stock = listInStockDrReddys(machineProducts, slotsMap, slotsData);
-  if (!stock.length) return picked.slice(0, 3);
+const SCAN_RECOMMENDATION_MIN = 3;
+const SCAN_RECOMMENDATION_MAX = 5;
 
-  const drIds = new Set(stock.map((product) => product.id));
-  const next = picked.slice(0, 3);
-  const drPicked = next.filter((product) => drIds.has(product.id));
+type AttachedBrand = {
+  id: string;
+  margin: number;
+  tenure: number;
+  matches: (product: any) => boolean;
+};
 
-  if (drPicked.length > 1) {
-    const keepId =
-      preferred && drPicked.some((product) => product.id === preferred.id)
-        ? preferred.id
-        : drPicked[0].id;
-    const kept = next.filter((product) => !drIds.has(product.id) || product.id === keepId);
-    next.splice(0, next.length, ...kept);
+function productBrandBlob(product: any): string {
+  return normalizeText(
+    [
+      getProductBrandName(product),
+      product?.name,
+      product?.product_name,
+      product?.category,
+      product?.productCategory?.title,
+    ].join(" ")
+  ).replace(/'/g, "");
+}
+
+function isHempProduct(product: any): boolean {
+  if (isIndushempComboId(product?.id) || isIndushempComboId(product?._id)) return true;
+  const blob = productBrandBlob(product).replace(/\s+/g, "");
+  return blob.includes("indushemp") || /\bhemp\b/.test(productBrandBlob(product));
+}
+
+function isLipBalmProduct(product: any): boolean {
+  if (isIndushempComboId(product?.id) || isIndushempComboId(product?._id)) return true;
+  const haystack = productBrandBlob(product);
+  return /lip balm|lipbalm|indushemp combo/.test(haystack) || /^combo \d/.test(haystack);
+}
+
+function isWipeProduct(product: any): boolean {
+  return /\bwipes?\b/.test(productBrandBlob(product));
+}
+
+function isExcludedScanProduct(product: any): boolean {
+  return isBabyProduct(product) || isLipBalmProduct(product) || isWipeProduct(product);
+}
+
+function isHempSkincareProduct(product: any): boolean {
+  return isHempProduct(product) && !isLipBalmProduct(product) && !isWipeProduct(product);
+}
+
+function productNameText(product: any): string {
+  return normalizeText(
+    [product?.name, product?.product_name, product?.category, product?.productCategory?.title].join(
+      " "
+    )
+  );
+}
+
+function productConcernText(product: any): string {
+  return normalizeText(
+    [
+      productNameText(product),
+      product?.description,
+      product?.productBenefits,
+      product?.productUse,
+    ].join(" ")
+  );
+}
+
+const CONCERN_MATCH_RULES: Array<{
+  concern: RegExp;
+  strong: RegExp;
+  weak?: RegExp;
+}> = [
+  {
+    concern: /acne|pimple|breakout/,
+    strong:
+      /\bacne\b(?! scar| mark)|anti acne|salicylic|salicyclic|breakout|pimple|blackhead|sebum|excess oil|oil control|oily skin|oil free|acne prone|unclog/,
+    weak: /\bbha\b|niacinamide|\bzinc\b/,
+  },
+  {
+    concern: /dark circle/,
+    strong: /dark circle|under eye|undereye|eye cream|eye patch|\bpatches\b|puffiness/,
+    weak: /\beye\b/,
+  },
+  {
+    concern: /pigment|dark spot/,
+    strong:
+      /pigment|depigment|dark spot|hyperpigment|brighten|kojic|vitamin c|niacinamide|arbutin|even out skin tone|acne scar|acne mark|\bfade\b/,
+    weak: /dull|radiance|glow|turmeric|papaya/,
+  },
+  {
+    concern: /uneven|texture|tone/,
+    strong:
+      /uneven|texture|hyperpigment|brighten|vitamin c|\baha\b|\bpha\b|peeling|exfoliat|cell turnover/,
+    weak: /glow|radiance|dull/,
+  },
+  {
+    concern: /quality|hydrat|moisture|radiance|dull/,
+    strong:
+      /hydrat|moisturizer|moisturiser|moisturising|moisturizing|hyaluronic|ceramide|nourish|dry skin|moisture barrier|dull skin|radiance|plump/,
+    weak: /soft|smooth|squalane/,
+  },
+  {
+    concern: /wrinkle|aging|ageing|fine line/,
+    strong:
+      /wrinkle|anti ageing|anti age|anti aging|fine line|retinol|\bq10\b|firmness|elasticity|youthful/,
+    weak: /repair|renew/,
+  },
+];
+
+function matchConcernRule(
+  rule: { strong: RegExp; weak?: RegExp },
+  text: string
+): number {
+  if (rule.strong.test(text)) return 2;
+  if (rule.weak?.test(text)) return 1;
+  return 0;
+}
+
+function concernScore(product: any, concernLabels: string[]): number {
+  if (!concernLabels.length) return 0;
+  const nameHaystack = productNameText(product);
+  const bodyHaystack = productConcernText(product);
+  const concerns = normalizeText(concernLabels.join(" "));
+  let score = 0;
+
+  for (const rule of CONCERN_MATCH_RULES) {
+    if (!rule.concern.test(concerns)) continue;
+    const nameMatch = matchConcernRule(rule, nameHaystack);
+    const bodyMatch = matchConcernRule(rule, bodyHaystack);
+    score += nameMatch * 3 + bodyMatch * 2;
   }
 
-  if (!next.some((product) => drIds.has(product.id))) {
-    const chosen = chooseDrReddysProduct(stock, next, preferred, seed);
-    const category = normalizeText(chosen.category);
-    const sameCategoryIndex = next.findIndex(
-      (product) => category && normalizeText(product.category) === category
-    );
-    if (sameCategoryIndex >= 0) next[sameCategoryIndex] = chosen;
-    else if (next.length < 3) next.push(chosen);
-    else next[next.length - 1] = chosen;
+  if (
+    /sunscreen|sun screen|\bspf\b/.test(bodyHaystack) &&
+    /pigment|uneven|wrinkle|quality|radiance|tone/.test(concerns)
+  ) {
+    score += 2;
   }
 
-  if (next.length < 3) {
-    const seen = new Set(next.map((product) => product.id));
-    const seenCategories = new Set(
-      next.map((product) => normalizeText(product.category)).filter(Boolean)
-    );
-    const fill = (allowSameCategory: boolean) => {
-      for (const product of machineProducts) {
-        if (next.length >= 3) break;
-        if (isDrReddysProduct(product) || isBabyProduct(product)) continue;
-        const mapped = toReportProduct(product, slotsMap, slotsData);
-        if (!mapped || seen.has(mapped.id)) continue;
-        const category = normalizeText(mapped.category);
-        if (!allowSameCategory && category && seenCategories.has(category)) continue;
-        seen.add(mapped.id);
-        if (category) seenCategories.add(category);
-        next.push(mapped);
-      }
-    };
-    fill(false);
-    fill(true);
-  }
+  return score;
+}
 
-  return next.slice(0, 3);
+function isEvergritProduct(product: any): boolean {
+  const blob = productBrandBlob(product).replace(/\s+/g, "");
+  return blob.includes("evergrit") || blob.includes("evergreet");
+}
+
+function isBioInnovateProduct(product: any): boolean {
+  const blob = productBrandBlob(product).replace(/\s+/g, "");
+  return blob.includes("bioinnovate");
+}
+
+function isSkinInspiredProduct(product: any): boolean {
+  const blob = productBrandBlob(product).replace(/\s+/g, "");
+  return blob.includes("skininspired");
+}
+
+/** Partner brands from the attached tenure/margin sheet. */
+const ATTACHED_BRANDS: AttachedBrand[] = [
+  { id: "dr-reddys", margin: 40, tenure: 6, matches: isDrReddysProduct },
+  { id: "bio-innovate", margin: 40, tenure: 3, matches: isBioInnovateProduct },
+  { id: "indushemp", margin: 30, tenure: 3, matches: isHempProduct },
+  { id: "evergrit", margin: 30, tenure: 3, matches: isEvergritProduct },
+  { id: "skininspired", margin: 30, tenure: 3, matches: isSkinInspiredProduct },
+];
+
+/** Cleanser and face wash are the same recommendation category. */
+function recommendationCategoryKey(product: {
+  name?: string;
+  category?: string;
+  product_name?: string;
+  productCategory?: { title?: string };
+} | null | undefined): string {
+  const name = normalizeText(product?.name || product?.product_name || "");
+  const category = normalizeText(
+    product?.productCategory?.title || product?.category || ""
+  );
+  const haystack = `${category} ${name}`;
+
+  if (
+    /lip balm|lipbalm/.test(haystack) ||
+    category === "indushemp combo" ||
+    /^combo \d/.test(name)
+  ) {
+    return "lip";
+  }
+  if (/\bwipes?\b/.test(haystack)) return "wipes";
+  if (/sunscreen|sun screen|sunblock|\bspf\b|sun lotion|sun care/.test(haystack)) {
+    return "sunscreen";
+  }
+  if (/eye cream|under eye/.test(haystack)) return "eye";
+  if (
+    /face wash|facewash|cleanser|cleansing water|micellar|cleansing bar/.test(
+      haystack
+    )
+  ) {
+    return "cleanser";
+  }
+  if (/\bserum\b/.test(haystack)) return "serum";
+  if (/\bmask\b/.test(haystack)) return "mask";
+  if (/peeling/.test(haystack)) return "peeling";
+  if (
+    /moistur|night cream|night creme|night gel|water gel|gel cream|\bcream\b|\blotion\b/.test(
+      haystack
+    )
+  ) {
+    return "moisturizer";
+  }
+  if (category && category !== "uncategorized") return category;
+  return name || "other";
+}
+
+function flattenHighRecommendationProducts(reportSource: any): any[] {
+  const high = getHighRecommendationBuckets(reportSource);
+  const products: any[] = [];
+  for (const bucket of high) {
+    const list = Array.isArray(bucket?.products) ? bucket.products : [];
+    products.push(...list);
+  }
+  return products;
+}
+
+function resolveMachineProduct(
+  apiProduct: any,
+  catalogById: Record<string, any>,
+  machineProducts: any[]
+): any {
+  const id = apiProduct?._id ?? apiProduct?.id ?? apiProduct?._key;
+  const fromId = findProductInMap(catalogById, id);
+  if (fromId) return fromId;
+  const name = normalizeText(apiProduct?.name || apiProduct?.product_name);
+  if (!name) return apiProduct;
+  return (
+    machineProducts.find((product) => {
+      const productName = normalizeText(product?.name || product?.product_name);
+      return (
+        productName === name ||
+        productName.includes(name) ||
+        name.includes(productName)
+      );
+    }) || apiProduct
+  );
+}
+
+function attachedBrandBoost(product: any): number {
+  if (isDrReddysProduct(product)) return 3;
+  if (isHempSkincareProduct(product)) return 2;
+  const brand = ATTACHED_BRANDS.find((item) => item.matches(product));
+  return brand ? Math.max(1, Math.round(brand.margin / 20)) : 0;
 }
 
 /**
- * Random in-stock products from this machine (excl. baby).
- * Seeded so the same scan stays stable on refresh, but each scan/user differs.
- * Prefers variety across categories when possible.
- * One of the three is a Dr Reddy's product when that brand is in stock.
+ * After a scan, recommend 3 to 5 in-stock skincare products that match the
+ * detected skin concerns. Lip balm and wipes are never suggested here.
+ * Hemp is included only when a hemp skincare item matches those concerns.
+ */
+function pickScanRecommendedProducts(options: {
+  catalogProducts: any[];
+  slotsData: unknown;
+  seed?: string;
+  highRecommendation?: any[];
+  concernLabels?: string[];
+}): ReportProduct[] {
+  const {
+    catalogProducts,
+    slotsData,
+    seed = String(Date.now()),
+    highRecommendation = [],
+    concernLabels = [],
+  } = options;
+  const slotsMap = buildSlotsMap(slotsData);
+  const machineProducts = mergeCatalogWithSlotProducts(catalogProducts, slotsData);
+  const catalogById = indexProductsById(machineProducts);
+  const highRecIds = new Set<string>();
+  for (const apiProduct of highRecommendation) {
+    const resolved = resolveMachineProduct(apiProduct, catalogById, machineProducts);
+    const mapped = toReportProduct(resolved, slotsMap, slotsData);
+    if (mapped) highRecIds.add(mapped.id);
+  }
+
+  const ranked: Array<{
+    product: ReportProduct;
+    raw: any;
+    score: number;
+    brandBoost: number;
+    jitter: number;
+  }> = [];
+  const seenIds = new Set<string>();
+  const rand = mulberry32(hashSeed(`concern-rank|${seed}`));
+
+  for (const raw of machineProducts) {
+    if (isExcludedScanProduct(raw)) continue;
+    const mapped = toReportProduct(raw, slotsMap, slotsData);
+    if (!mapped || seenIds.has(mapped.id)) continue;
+    const baseScore = concernScore(raw, concernLabels);
+    const score =
+      baseScore +
+      (highRecIds.has(mapped.id) && (baseScore > 0 || !concernLabels.length)
+        ? 3
+        : 0);
+    if (isHempProduct(raw) && (!isHempSkincareProduct(raw) || score <= 0)) {
+      continue;
+    }
+    seenIds.add(mapped.id);
+    ranked.push({
+      product: mapped,
+      raw,
+      score,
+      brandBoost: attachedBrandBoost(raw),
+      jitter: rand(),
+    });
+  }
+
+  ranked.sort((a, b) => {
+    if (concernLabels.length) {
+      const aMatch = a.score > 0 ? 1 : 0;
+      const bMatch = b.score > 0 ? 1 : 0;
+      if (aMatch !== bMatch) return bMatch - aMatch;
+    }
+    if (b.score !== a.score) return b.score - a.score;
+    if (b.brandBoost !== a.brandBoost) return b.brandBoost - a.brandBoost;
+    return a.jitter - b.jitter;
+  });
+
+  const picked: ReportProduct[] = [];
+  const usedCategories = new Set<string>();
+  const addRanked = (item: (typeof ranked)[number], requireMatch: boolean) => {
+    if (picked.length >= SCAN_RECOMMENDATION_MAX) return;
+    if (requireMatch && item.score <= 0) return;
+    if (picked.some((product) => product.id === item.product.id)) return;
+    const category = recommendationCategoryKey(item.product);
+    if (category && usedCategories.has(category)) return;
+    if (category) usedCategories.add(category);
+    picked.push(item.product);
+  };
+
+  const requireMatch = concernLabels.length > 0;
+  const matchingHemp = ranked.find(
+    (item) => isHempSkincareProduct(item.raw) && item.score > 0
+  );
+  if (matchingHemp) addRanked(matchingHemp, requireMatch);
+
+  for (const item of ranked) addRanked(item, requireMatch);
+
+  if (!requireMatch && picked.length < SCAN_RECOMMENDATION_MIN) {
+    for (const item of ranked) addRanked(item, false);
+  }
+
+  return picked.slice(0, SCAN_RECOMMENDATION_MAX);
+}
+
+/**
+ * MediaPipe / local scan recommendations from this machine (excl. baby).
+ * Seeded so the same scan stays stable on refresh.
  */
 export function pickRandomMachineProducts(
   catalogProducts: any[],
   slotsData: unknown,
-  seed = String(Date.now())
+  seed = String(Date.now()),
+  concernLabels: string[] = []
 ): ReportProduct[] {
-  const slotsMap = buildSlotsMap(slotsData);
-  const machineProducts = mergeCatalogWithSlotProducts(catalogProducts, slotsData);
-  const rand = mulberry32(hashSeed(seed));
-  const shuffled = shuffleWithRng(
-    machineProducts.filter((p) => !isBabyProduct(p)),
-    rand
-  );
-
-  const picked: ReportProduct[] = [];
-  const seenIds = new Set<string>();
-  const seenCategories = new Set<string>();
-
-  for (const product of shuffled) {
-    if (picked.length >= 3) break;
-    const mapped = toReportProduct(product, slotsMap, slotsData);
-    if (!mapped || seenIds.has(mapped.id)) continue;
-
-    const categoryKey = productCategoryKey(product, mapped.category);
-    if (categoryKey && seenCategories.has(categoryKey)) continue;
-
-    seenIds.add(mapped.id);
-    if (categoryKey) seenCategories.add(categoryKey);
-    picked.push(mapped);
-  }
-
-  // If category diversity left us short, fill with any remaining in-stock.
-  if (picked.length < 3) {
-    for (const product of shuffled) {
-      if (picked.length >= 3) break;
-      const mapped = toReportProduct(product, slotsMap, slotsData);
-      if (!mapped || seenIds.has(mapped.id)) continue;
-      seenIds.add(mapped.id);
-      picked.push(mapped);
-    }
-  }
-
-  return ensureOneDrReddysProduct(
-    picked,
-    machineProducts,
-    slotsMap,
+  return pickScanRecommendedProducts({
+    catalogProducts,
     slotsData,
-    null,
-    seed
-  );
+    seed,
+    concernLabels,
+  });
 }
 
 /** Preferred product names for curated routines (match against machine stock). */
@@ -1203,97 +1424,22 @@ function getHighRecommendationBuckets(reportSource: any): any[] {
 }
 
 /**
- * One in-stock product per category from this user's recommendedProducts.highRecommendation.
- * Resolves API products to machine catalog/slots. Excludes baby. Max 3.
+ * After a scan: 3 to 5 in-stock skincare products that match the detected concerns.
+ * Lip balm and wipes are not suggested. Hemp is included only when it matches.
  */
 export function pickRecommendedProducts(
   reportSource: any,
   catalogProducts: any[],
-  slotsData: unknown
+  slotsData: unknown,
+  concernLabels?: string[]
 ): ReportProduct[] {
-  const slotsMap = buildSlotsMap(slotsData);
-  const machineProducts = mergeCatalogWithSlotProducts(catalogProducts, slotsData);
-  const catalogById = indexProductsById(machineProducts);
-  const high = getHighRecommendationBuckets(reportSource);
-
-  const picked: ReportProduct[] = [];
-  const seenIds = new Set<string>();
-  const seenCategories = new Set<string>();
-
-  const resolveForMachine = (apiProduct: any) => {
-    const id = apiProduct?._id ?? apiProduct?.id ?? apiProduct?._key;
-    return findProductInMap(catalogById, id) || apiProduct;
-  };
-
-  const tryAdd = (apiProduct: any, bucketCategory?: string) => {
-    if (picked.length >= 3) return false;
-    if (isBabyProduct(apiProduct)) return false;
-
-    const product = resolveForMachine(apiProduct);
-    if (isBabyProduct(product)) return false;
-
-    const mapped = toReportProduct(product, slotsMap, slotsData);
-    if (!mapped) return false;
-    if (seenIds.has(mapped.id)) return false;
-
-    const categoryKey = productCategoryKey(
-      product,
-      bucketCategory || mapped.category
-    );
-    if (!categoryKey || seenCategories.has(categoryKey)) return false;
-
-    seenIds.add(mapped.id);
-    seenCategories.add(categoryKey);
-    picked.push(
-      bucketCategory && !mapped.category
-        ? { ...mapped, category: bucketCategory }
-        : mapped
-    );
-    return true;
-  };
-
-  // 1) API recommendedProducts.highRecommendation — one product per category.
-  for (const bucket of high) {
-    if (picked.length >= 3) break;
-    const bucketCategory = String(bucket?.productCategory?.title || "").trim();
-    if (bucketCategory && seenCategories.has(normalizeText(bucketCategory))) {
-      continue;
-    }
-    const products = Array.isArray(bucket?.products) ? bucket.products : [];
-    for (const product of products) {
-      if (tryAdd(product, bucketCategory)) break;
-    }
-  }
-
-  // 2) Fallback: other in-stock products from unused categories only.
-  if (picked.length < 3) {
-    for (const product of machineProducts) {
-      if (picked.length >= 3) break;
-      tryAdd(product);
-    }
-  }
-
-  let preferredDr: ReportProduct | null = null;
-  for (const bucket of high) {
-    if (preferredDr) break;
-    const products = Array.isArray(bucket?.products) ? bucket.products : [];
-    for (const apiProduct of products) {
-      const product = resolveForMachine(apiProduct);
-      if (!isDrReddysProduct(product) && !isDrReddysProduct(apiProduct)) continue;
-      const mapped = toReportProduct(product, slotsMap, slotsData);
-      if (!mapped) continue;
-      preferredDr = mapped;
-      break;
-    }
-  }
-
-  return ensureOneDrReddysProduct(
-    picked,
-    machineProducts,
-    slotsMap,
+  return pickScanRecommendedProducts({
+    catalogProducts,
     slotsData,
-    preferredDr
-  );
+    highRecommendation: flattenHighRecommendationProducts(reportSource),
+    concernLabels:
+      concernLabels ?? mapConcerns(reportSource).map((concern) => concern.label),
+  });
 }
 
 export function kitToReportProduct(
